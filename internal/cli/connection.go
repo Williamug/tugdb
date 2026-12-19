@@ -47,7 +47,8 @@ func newConnAddCmd(e *env) *cobra.Command {
 or from stdin (--password-stdin), never from a flag, and is stored in the OS
 credential store, not in the state database.
 
-On machines without a credential store, set TUGDB_<NAME>_PASSWORD instead.`,
+On machines without a credential store, set TUGDB_<NAME>_PASSWORD instead:
+it is then used for the test and on every run, and never stored.`,
 		Example: `  tug connection add prod --host db.example.com --database shop --user migrator
   tug connection add vps --host 127.0.0.1 --database shop --user root \
       --ssh-host vps.example.com --ssh-user deploy --ssh-key ~/.ssh/id_ed25519
@@ -67,9 +68,18 @@ On machines without a credential store, set TUGDB_<NAME>_PASSWORD instead.`,
 				return fmt.Errorf("connection %q already exists; remove it first", c.Name)
 			}
 
+			// sec is what gets stored; test is what the connection test uses.
+			// A password from the environment is used but never stored: it is
+			// supplied again by the environment on every run.
 			var sec mysql.Secrets
 			var err error
-			if !noPassword {
+			envName := secrets.EnvName(c.Name, connection.SecretPassword)
+			envPW, fromEnv := os.LookupEnv(envName)
+			switch {
+			case noPassword:
+			case fromEnv && !passwordStdin:
+				fmt.Fprintf(e.errOut, "Using the password from $%s; it is not stored.\n", envName)
+			default:
 				if sec.Password, err = readSecret(cmd.InOrStdin(), e.errOut, "Database password for "+c.Username+": ", passwordStdin); err != nil {
 					return err
 				}
@@ -88,7 +98,11 @@ On machines without a credential store, set TUGDB_<NAME>_PASSWORD instead.`,
 
 			if !skipTest {
 				fmt.Fprintf(e.errOut, "Testing connection %s...\n", c.Name)
-				conn, err := mysql.Open(ctx, &c, sec)
+				test := sec
+				if fromEnv && test.Password == "" && !noPassword {
+					test.Password = envPW
+				}
+				conn, err := mysql.Open(ctx, &c, test)
 				if err != nil {
 					return fmt.Errorf("%w\n(use --skip-test to save without testing)", err)
 				}

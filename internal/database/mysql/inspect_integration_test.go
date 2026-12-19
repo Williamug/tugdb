@@ -7,6 +7,8 @@ package mysql
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"strconv"
 	"testing"
@@ -35,8 +37,12 @@ func TestInspect(t *testing.T) {
 				t.Fatal(err)
 			}
 			conn, err := Open(ctx, c, Secrets{Password: envOr("TUGDB_IT_PASSWORD", "secret")})
+			var netErr net.Error
+			if errors.As(err, &netErr) {
+				t.Skipf("server not reachable (start it with make dev-db): %v", err)
+			}
 			if err != nil {
-				t.Skipf("server not reachable: %v", err)
+				t.Fatal(err) // Reachable but failing is a real bug, never a skip.
 			}
 			defer conn.Close()
 

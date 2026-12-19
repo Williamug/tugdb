@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -228,6 +229,8 @@ func (c *Conn) privileges(ctx context.Context, inv *database.Inventory) error {
 	if err != nil {
 		return err
 	}
+	// USAGE means "no privileges"; listing it only confuses.
+	privs = slices.DeleteFunc(privs, func(p string) bool { return p == "USAGE" })
 	inv.Privileges = dedupe(privs)
 
 	var role sql.NullString

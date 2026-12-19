@@ -51,7 +51,11 @@ func Open(ctx context.Context, conn *connection.Connection, sec Secrets) (*Conn,
 	cfg.Timeout = conn.Timeout
 	cfg.ReadTimeout = 0
 	cfg.ParseTime = true
-	cfg.Params = map[string]string{"charset": "utf8mb4"}
+	// Charset must go through Apply: entries in cfg.Params are sent as server
+	// variables, and "charset" is not one (Error 1193).
+	if err := cfg.Apply(gomysql.Charset("utf8mb4", "")); err != nil {
+		return nil, err
+	}
 
 	switch conn.TLS {
 	case connection.TLSDisabled:
