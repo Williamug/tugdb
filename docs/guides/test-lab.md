@@ -14,6 +14,7 @@ For a guided tour, start with the [lab demo](lab-demo.md).
 | `make lab-seed` | Recreate the test data on both sources. Size ≈ 19 MB + 1.6 MB × `SCALE` (measured): `SCALE=50` ≈ 100 MB, `SCALE=600` ≈ 1 GB. |
 | `make lab-demo` | The narrated demo. `PAUSE=1` to step through. |
 | `make lab-baseline` | Run the "20-line script" migration on the VPS. Options: `DST=dst-mariadb\|dst-mysql`, `VIA=src-cpanel\|toxiproxy`, `EXTRA="mydumper flags"`. |
+| `make lab-e2e` | A real `tug migrate` from cPanel through the runner on the VPS, then the oracle. `DST=vps-mariadb` (default) or `vps-mysql` (refused: F18). |
 | `make lab-oracle` | Compare the cPanel source with a destination. `PORT=13309` (MariaDB, default) or `13308` (MySQL). |
 | `make lab-shell` | SSH into the VPS as `deploy`. |
 | `make lab-down` | Stop the lab and delete all its data. |

@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from nothing to a migration assessment of two real databases. TugDB doesn't move data yet (that's Phase 2), but `tug plan` already tells you what would go wrong.
+This guide takes you from nothing to a verified migration between two real databases.
 
 ## 1. Install
 
@@ -9,11 +9,11 @@ Requirements: Go 1.27+, macOS or Linux.
 ```bash
 git clone git@github.com:Williamug/tugdb.git
 cd tugdb
-make build          # creates bin/tug (a single static binary, no cgo)
+make build          # bin/tug, plus bin/tug-linux-amd64 and -arm64 for the runner
 ./bin/tug version
 ```
 
-Put `bin/tug` somewhere on your `PATH` if you like, e.g. `cp bin/tug /usr/local/bin/`.
+Put `bin/tug` somewhere on your `PATH` if you like, e.g. `cp bin/tug* /usr/local/bin/`. Keep the `tug-linux-*` files next to `tug`: `migrate` uploads the one matching your server.
 
 ## 2. Register the two databases
 
@@ -127,11 +127,57 @@ Add `--json` to any command for machine-readable output:
 tug plan prod vps --json | jq '.findings[] | select(.severity == "blocker")'
 ```
 
+## 5. Migrate
+
+```bash
+tug migrate prod vps
+```
+
+What happens:
+
+1. **Plan.** The same checks as `tug plan`. Blockers stop everything before any data moves.
+2. **Your choices.** Some findings need an explicit decision, and `migrate` refuses until you make it:
+   - destination not empty → `--overwrite` (tables with the same names are dropped and replaced; other tables are left alone);
+   - views/triggers/routines owned by accounts missing on the destination → `--definers reown` (the destination user owns them; recommended) or `--definers keep` (create those accounts first).
+3. **Summary and confirmation.** Where it runs, whether the snapshot is consistent, what gets overwritten. Answer `y`, or pass `--yes`.
+4. **Runner.** TugDB copies itself to the server over SSH (the destination's SSH host by default, else the source's) and starts there, detached. The data flows source → server → destination and never through your computer.
+5. **Stages.** preflight (tools, reachability from the server, disk space) → extract (MyDumper) → restore (MyLoader) → verify → cleanup.
+
+```
+[1/5] preflight ✓  0s  mydumper 1.0.19, myloader 1.0.19
+[2/5] extract   ✓  1.2s  63.9 MiB staged, 970022 rows, matches source counts
+[3/5] restore   ✓  2.9s
+[4/5] verify    ✓  200ms  10 tables, 970022 rows, all objects present (quick check)
+[5/5] cleanup   ✓  0s  staged dump deleted
+```
+
+A migration is **completed** only if verification passes: identical lists of tables, views, triggers, routines, events and foreign keys; exact row counts per table; and every object owner present on the destination. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
+
+### Detaching and reattaching
+
+Ctrl-C only detaches; the migration keeps running on the server. So does closing the laptop.
+
+```bash
+tug status                      # all migrations started from this computer
+tug status mig-20261219-201053-2350 --follow
+tug logs mig-20261219-201053-2350            # the runner's log
+tug logs mig-20261219-201053-2350 --tool extract   # MyDumper's own output
+```
+
+`--detach` starts the migration and returns immediately.
+
+### What the server needs
+
+- SSH access with a key, and the host in your `known_hosts`.
+- **MyDumper/MyLoader 1.0 or newer** from the [official releases](https://github.com/mydumper/mydumper/releases). Distribution packages are often years old (Ubuntu 24.04 ships 0.10). TugDB never installs software on your server.
+- Network access to both databases. For a cPanel source, add the server's IP under *Remote MySQL*.
+- Free disk in the home folder for the compressed dump (roughly a third of the database size; TugDB checks).
+
 ## Where TugDB keeps its files
 
 | What | Where |
 |---|---|
-| State (connections, later migration progress) | `$TUGDB_HOME/state.db`, or the OS config folder: `~/Library/Application Support/tugdb` (macOS), `~/.config/tugdb` (Linux) |
+| State (connections, migration records) | `$TUGDB_HOME/state.db`, or the OS config folder: `~/Library/Application Support/tugdb` (macOS), `~/.config/tugdb` (Linux) |
 | Secrets | The OS credential store, under the service name `tugdb` |
 
 The state folder is created with permissions `0700` and the database with `0600`. Use `--home <dir>` or `TUGDB_HOME` to keep separate setups apart.
@@ -147,8 +193,12 @@ The state folder is created with permissions `0700` and the database with `0600`
 
 ## Current limitations
 
-- `plan` runs from your machine. From Phase 2 it will inspect the source **from the runner server**, because cPanel's IP allowlist means your laptop reaching the source proves nothing ([ADR 0003](../decisions/0003-execution-placement.md)).
-- MyDumper is detected on your machine only, so `plan` warns if it's missing here. It's needed on the runner, usually the destination server.
-- No data is moved yet.
+- `plan` inspects from your machine (or through the SSH tunnel). The runner re-checks reachability from the server before it moves anything ([ADR 0003](../decisions/0003-execution-placement.md)).
+- `plan` warns if MyDumper is missing **on your computer**; what matters is the server, which the runner checks in preflight.
+- Verification is "quick": names and exact row counts, not content checksums. A row changed in transit isn't detected yet (Phase 3).
+- No resume: a failed migration starts again from the beginning (Phase 3).
+- Into MySQL 8 from a MariaDB/old-MySQL source whose `sql_mode` contains removed values: refused for now.
+- Both databases must be reachable from one server. Tunnelling from one SSH host to another isn't supported yet.
+- The runner needs a Linux server (amd64 or arm64).
 
 Next: watch all of this against realistic servers in the [lab demo](lab-demo.md).

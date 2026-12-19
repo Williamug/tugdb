@@ -24,6 +24,7 @@ A full cPanel → VPS world runs in Docker on your laptop:
 
 ```bash
 make lab-up && make lab-seed && PAUSE=1 make lab-demo
+make lab-e2e        # a real migration through the runner, checked by an independent oracle
 ```
 
 Walkthrough: [docs/guides/lab-demo.md](docs/guides/lab-demo.md).

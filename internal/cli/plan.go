@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -27,28 +28,8 @@ Exit code 2 means the plan has blockers.`,
 				return fmt.Errorf("source and destination are the same connection")
 			}
 
-			var src, dst *database.Inventory
-			g, gctx := errgroup.WithContext(ctx)
-			for i, name := range args {
-				g.Go(func() error {
-					_, conn, err := e.open(gctx, name)
-					if err != nil {
-						return err
-					}
-					defer conn.Close()
-					inv, err := conn.Inspect(gctx)
-					if err != nil {
-						return fmt.Errorf("%s: %w", name, err)
-					}
-					if i == 0 {
-						src = inv
-					} else {
-						dst = inv
-					}
-					return nil
-				})
-			}
-			if err := g.Wait(); err != nil {
+			src, dst, err := e.inspectPair(ctx, args[0], args[1])
+			if err != nil {
 				return err
 			}
 
@@ -67,6 +48,31 @@ Exit code 2 means the plan has blockers.`,
 			return nil
 		},
 	}
+}
+
+// inspectPair inspects two connections in parallel.
+func (e *env) inspectPair(ctx context.Context, srcName, dstName string) (src, dst *database.Inventory, err error) {
+	g, gctx := errgroup.WithContext(ctx)
+	for i, name := range []string{srcName, dstName} {
+		g.Go(func() error {
+			_, conn, err := e.open(gctx, name)
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			inv, err := conn.Inspect(gctx)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if i == 0 {
+				src = inv
+			} else {
+				dst = inv
+			}
+			return nil
+		})
+	}
+	return src, dst, g.Wait()
 }
 
 func renderAssessment(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment) {

@@ -1,0 +1,379 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Runner executes one job in its run folder.
+type Runner struct {
+	Dir string
+	Log *slog.Logger
+
+	job     Job
+	secrets Secrets
+	mu      sync.Mutex
+	state   State
+}
+
+// Run executes the job and returns when it has finished or failed. The state
+// file always ends in "completed" or "failed".
+func (r *Runner) Run(ctx context.Context) error {
+	if err := ReadJSON(filepath.Join(r.Dir, JobFile), &r.job); err != nil {
+		return fmt.Errorf("read job: %w", err)
+	}
+	host, _ := os.Hostname()
+	r.state = State{ID: r.job.ID, Status: StatusRunning, PID: os.Getpid(), Host: host, StartedAt: time.Now().UTC()}
+	for _, s := range Stages {
+		r.state.Stages = append(r.state.Stages, StageState{Name: s, Status: "pending"})
+	}
+	r.save()
+
+	err := r.loadSecrets()
+	if err == nil {
+		err = r.job.Validate()
+	}
+	if err == nil {
+		err = r.pipeline(ctx)
+	}
+	r.removeDefaultsFiles()
+
+	r.mu.Lock()
+	now := time.Now().UTC()
+	r.state.FinishedAt = &now
+	if err != nil {
+		r.state.Status, r.state.Error = StatusFailed, err.Error()
+	} else {
+		r.state.Status = StatusCompleted
+	}
+	r.mu.Unlock()
+	r.save()
+	return err
+}
+
+// loadSecrets reads the passwords and deletes the file at once, so they live
+// on disk only for the moments between upload and start.
+func (r *Runner) loadSecrets() error {
+	path := filepath.Join(r.Dir, SecretsFile)
+	err := ReadJSON(path, &r.secrets)
+	os.Remove(path)
+	if err != nil {
+		return fmt.Errorf("read secrets: %w", err)
+	}
+	return nil
+}
+
+func (r *Runner) pipeline(ctx context.Context) error {
+	steps := []struct {
+		name string
+		fn   func(context.Context) (string, error)
+	}{
+		{"preflight", r.preflight},
+		{"extract", r.extract},
+		{"restore", r.restore},
+		{"verify", r.verify},
+		{"cleanup", r.cleanup},
+	}
+	for _, s := range steps {
+		r.begin(s.name)
+		detail, err := s.fn(ctx)
+		r.end(s.name, detail, err)
+		if err != nil {
+			r.mu.Lock()
+			for _, rest := range Stages {
+				if st := r.state.Stage(rest); st.Status == "pending" {
+					st.Status = "skipped"
+				}
+			}
+			r.mu.Unlock()
+			r.save()
+			return fmt.Errorf("%s: %w", s.name, err)
+		}
+	}
+	return nil
+}
+
+func (r *Runner) preflight(ctx context.Context) (string, error) {
+	var versions []string
+	for _, tool := range []string{"mydumper", "myloader"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			return "", fmt.Errorf("%s is not installed on this server; install the official release from https://github.com/mydumper/mydumper/releases", tool)
+		}
+		out, _ := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+		v, ok := ParseToolVersion(string(out))
+		if !ok || !AtLeast(v, MinMyDumper) {
+			return "", fmt.Errorf("%s %q is too old; TugDB needs %d.%d.%d or newer (distribution packages are often years behind)",
+				tool, strings.TrimSpace(string(out)), MinMyDumper[0], MinMyDumper[1], MinMyDumper[2])
+		}
+		versions = append(versions, fmt.Sprintf("%s %d.%d.%d", tool, v[0], v[1], v[2]))
+	}
+
+	if err := CheckReach(ctx, &r.job, r.secrets); err != nil {
+		return "", err
+	}
+
+	// Free space for the staged dump (F9). The source size is an upper bound:
+	// the dump is compressed, but blobs and random data barely compress.
+	if free, ok := freeSpace(r.Dir); ok {
+		need := r.job.SourceBytes
+		switch {
+		case free < need/4:
+			return "", fmt.Errorf("only %s free in %s, the source is %s; even well-compressed data will not fit", human(free), r.Dir, human(need))
+		case free < need:
+			r.warn(fmt.Sprintf("Only %s free for a %s source. Compression usually makes this fit, but watch the disk.", human(free), human(need)))
+		}
+	}
+
+	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword)), 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword)), 0o600); err != nil {
+		return "", err
+	}
+	if r.job.LockMode == LockNone {
+		r.warn("Extraction runs without locks (no RELOAD privilege and non-InnoDB tables): the copy is only consistent if the application has stopped writing.")
+	}
+	return strings.Join(versions, ", "), nil
+}
+
+func (r *Runner) extract(ctx context.Context) (string, error) {
+	dump := filepath.Join(r.Dir, DumpDir)
+	if err := os.RemoveAll(dump); err != nil {
+		return "", err
+	}
+	logPath := filepath.Join(r.Dir, "extract.log")
+
+	stop := r.watchSize(dump)
+	code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath)
+	stop()
+	if err != nil {
+		return "", err
+	}
+	if err := CheckToolOutput(code, logPath); err != nil {
+		return "", fmt.Errorf("%w (see extract.log)", err)
+	}
+	if err := CheckDump(&r.job, dump); err != nil {
+		return "", err
+	}
+	dumped, err := DumpRows(dump)
+	if err != nil {
+		return "", fmt.Errorf("read dump metadata: %w", err)
+	}
+	source, err := SourceCounts(ctx, &r.job, r.secrets)
+	if err != nil {
+		return "", err
+	}
+	if err := CompareDumpRows(dumped, source); err != nil {
+		if r.job.LockMode == LockNone {
+			err = fmt.Errorf("%w. Without locks this also happens when the application writes during the copy: stop writes and run the migration again", err)
+		}
+		return "", err
+	}
+	var rows int64
+	for _, n := range dumped {
+		rows += n
+	}
+	return fmt.Sprintf("%s staged, %d rows, matches source counts", human(dirSize(dump)), rows), nil
+}
+
+func (r *Runner) restore(ctx context.Context) (string, error) {
+	logPath := filepath.Join(r.Dir, "restore.log")
+	code, err := r.tool(ctx, "myloader", MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir)), logPath)
+	if err != nil {
+		return "", err
+	}
+	// MyLoader must exit 0: unlike MyDumper it has no known harmless non-zero exit.
+	if code != 0 {
+		if err := CheckToolOutput(code, logPath); err != nil {
+			return "", fmt.Errorf("%w (see restore.log)", err)
+		}
+		return "", fmt.Errorf("myloader exited with code %d (see restore.log)", code)
+	}
+	if err := CheckToolOutput(code, logPath); err != nil {
+		return "", fmt.Errorf("%w (see restore.log)", err)
+	}
+	return "", nil
+}
+
+func (r *Runner) verify(ctx context.Context) (string, error) {
+	v, err := QuickVerify(ctx, &r.job, r.secrets)
+	if err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	r.state.Verify = v
+	r.mu.Unlock()
+	if !v.Passed {
+		return "", errors.New(describeFailure(v))
+	}
+	var rows int64
+	for _, t := range v.Tables {
+		rows += t.DestRows
+	}
+	return fmt.Sprintf("%d tables, %d rows, all objects present (quick check)", len(v.Tables), rows), nil
+}
+
+func (r *Runner) cleanup(context.Context) (string, error) {
+	if r.job.KeepStaging {
+		return "staged dump kept (--keep-staging)", nil
+	}
+	if err := os.RemoveAll(filepath.Join(r.Dir, DumpDir)); err != nil {
+		return "", err
+	}
+	return "staged dump deleted", nil
+}
+
+// tool runs an external program with its output in logPath and returns its exit code.
+func (r *Runner) tool(ctx context.Context, name string, args []string, logPath string) (int, error) {
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	r.Log.Info("running", "tool", name, "args", strings.Join(args, " "))
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout, cmd.Stderr = f, f
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("start %s: %w", name, err)
+	}
+	return 0, nil
+}
+
+// watchSize records the staged dump size while extraction runs.
+func (r *Runner) watchSize(dir string) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				r.mu.Lock()
+				r.state.StagingBytes = dirSize(dir)
+				r.mu.Unlock()
+				r.save()
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		r.mu.Lock()
+		r.state.StagingBytes = dirSize(dir)
+		r.mu.Unlock()
+	}
+}
+
+func (r *Runner) begin(name string) {
+	r.mu.Lock()
+	now := time.Now().UTC()
+	st := r.state.Stage(name)
+	st.Status, st.Started = "running", &now
+	r.mu.Unlock()
+	r.Log.Info("stage started", "stage", name)
+	r.save()
+}
+
+func (r *Runner) end(name, detail string, err error) {
+	r.mu.Lock()
+	now := time.Now().UTC()
+	st := r.state.Stage(name)
+	st.Finished, st.Detail = &now, detail
+	if err != nil {
+		st.Status, st.Error = "failed", err.Error()
+	} else {
+		st.Status = "done"
+	}
+	r.mu.Unlock()
+	if err != nil {
+		r.Log.Error("stage failed", "stage", name, "err", err)
+	} else {
+		r.Log.Info("stage done", "stage", name, "detail", detail)
+	}
+	r.save()
+}
+
+func (r *Runner) warn(msg string) {
+	r.mu.Lock()
+	r.state.Warnings = append(r.state.Warnings, msg)
+	r.mu.Unlock()
+	r.Log.Warn(msg)
+	r.save()
+}
+
+func (r *Runner) save() {
+	r.mu.Lock()
+	r.state.UpdatedAt = time.Now().UTC()
+	snapshot := r.state
+	r.mu.Unlock()
+	if err := WriteJSON(filepath.Join(r.Dir, StateFile), snapshot); err != nil {
+		r.Log.Error("write state", "err", err)
+	}
+}
+
+func (r *Runner) defaultsPath(side string) string { return filepath.Join(r.Dir, side+".cnf") }
+
+func (r *Runner) removeDefaultsFiles() {
+	os.Remove(r.defaultsPath("source"))
+	os.Remove(r.defaultsPath("destination"))
+}
+
+func describeFailure(v *Verify) string {
+	var parts []string
+	for _, o := range v.Objects {
+		if !o.Match {
+			parts = append(parts, fmt.Sprintf("%s differ (source %v, destination %v)", o.Kind, o.Source, o.Destination))
+		}
+	}
+	for _, t := range v.Tables {
+		if !t.Match {
+			parts = append(parts, fmt.Sprintf("table %s: %d rows on source, %d on destination", t.Name, t.SourceRows, t.DestRows))
+		}
+	}
+	if len(v.MissingDefiners) > 0 {
+		parts = append(parts, fmt.Sprintf("objects owned by missing account(s) %s will fail when used", strings.Join(v.MissingDefiners, ", ")))
+	}
+	return "verification failed: " + strings.Join(parts, "; ")
+}
+
+func dirSize(dir string) int64 {
+	var n int64
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+func human(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}

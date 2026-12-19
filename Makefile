@@ -5,8 +5,10 @@ LDFLAGS := -s -w -X $(PKG)/internal/app.Version=$(VERSION)
 
 .PHONY: build test test-integration vet fmt dev-db dev-db-down clean
 
-build:
+build:           ## bin/tug for this computer, plus Linux runner binaries for servers
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/$(BINARY)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-linux-amd64 ./cmd/$(BINARY)
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-linux-arm64 ./cmd/$(BINARY)
 
 test:
 	go test ./...
@@ -33,7 +35,7 @@ clean:
 # ---- Test lab (tests/lab/README.md) ----
 LAB := tests/lab/scripts/lab.sh
 
-.PHONY: lab-up lab-seed lab-demo lab-baseline lab-oracle lab-shell lab-down
+.PHONY: lab-up lab-seed lab-demo lab-baseline lab-e2e lab-oracle lab-shell lab-down
 
 lab-up:          ## Start the lab: cPanel + MySQL sources, VPS runner, destinations, fault proxy
 	$(LAB) up
@@ -49,6 +51,11 @@ lab-baseline:    ## Run the "20-line script" migration on the VPS (DST=dst-maria
 
 lab-oracle:      ## Compare cPanel source with a destination (PORT=13309 mariadb | 13308 mysql)
 	$(LAB) oracle $(or $(PORT),13309)
+
+lab-e2e: build   ## real migration cpanel -> DST through the runner, then the oracle (DST=vps-mariadb|vps-mysql)
+	TUGDB_CPANEL_PASSWORD=cpanel-pass TUGDB_VPS_MARIADB_PASSWORD=restorer-pass TUGDB_VPS_MYSQL_PASSWORD=restorer-pass \
+		tests/lab/scripts/lab.sh tug migrate cpanel $(or $(DST),vps-mariadb) --overwrite --definers reown --yes
+	$(MAKE) lab-oracle PORT=$(if $(filter vps-mysql,$(DST)),13308,13309)
 
 lab-shell:       ## SSH into the lab VPS
 	$(LAB) shell

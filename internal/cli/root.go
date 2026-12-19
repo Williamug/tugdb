@@ -102,6 +102,10 @@ func newRoot(e *env) *cobra.Command {
 		newConnectionCmd(e),
 		newInspectCmd(e),
 		newPlanCmd(e),
+		newMigrateCmd(e),
+		newStatusCmd(e),
+		newLogsCmd(e),
+		newRunnerCmd(e),
 	)
 	return root
 }
