@@ -61,3 +61,12 @@ internal/state/sqlite/  state DB (pure-Go SQLite) + embedded schema migrations
 - SSH host keys are verified against `~/.ssh/known_hosts`; unknown hosts are rejected.
 - `skip-verify` TLS prints a warning.
 - Inspection reads metadata only (information_schema, server variables), never table data.
+
+## Decisions
+
+Product and architecture decisions live in [docs/decisions/](docs/decisions/) and override the original spec where they differ:
+
+- [0001: Beat the 20-line script](docs/decisions/0001-beat-the-script.md): the failure catalogue that defines TugDB's value.
+- [0002: v1 scope is Phases 0–3](docs/decisions/0002-v1-scope.md): CDC, physical backups, dashboard and PostgreSQL wait until people ask.
+- [0003: Where the migration runs](docs/decisions/0003-execution-placement.md): a detached runner on a server, the destination by default.
+- [0004: Testing strategy](docs/decisions/0004-testing-strategy.md): independent correctness oracle, hostile data, failure tests, local lab.
