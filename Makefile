@@ -38,7 +38,7 @@ LAB := tests/lab/scripts/lab.sh
 lab-up:          ## Start the lab: cPanel + MySQL sources, VPS runner, destinations, fault proxy
 	$(LAB) up
 
-lab-seed:        ## Fill both sources with hostile data (SCALE=1 ≈ 10 MB)
+lab-seed:        ## Fill both sources with hostile data (size ≈ 19 MB + 1.6 MB × SCALE)
 	$(LAB) seed $(or $(SCALE),1)
 
 lab-demo: build  ## Narrated walkthrough: plan → script migration → independent oracle
