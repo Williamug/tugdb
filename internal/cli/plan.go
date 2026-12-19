@@ -1,0 +1,115 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/williamug/tugdb/internal/database"
+	"github.com/williamug/tugdb/internal/engines"
+	"github.com/williamug/tugdb/internal/planner"
+)
+
+func newPlanCmd(e *env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "plan <source> <destination>",
+		Short: "Assess whether a migration is feasible and recommend a strategy (moves no data)",
+		Long: `Inspect both connections, check compatibility, privileges and consistency
+risks, and recommend a migration strategy. Nothing is written to either database.
+
+Exit code 2 means the plan has blockers.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if args[0] == args[1] {
+				return fmt.Errorf("source and destination are the same connection")
+			}
+
+			var src, dst *database.Inventory
+			g, gctx := errgroup.WithContext(ctx)
+			for i, name := range args {
+				g.Go(func() error {
+					_, conn, err := e.open(gctx, name)
+					if err != nil {
+						return err
+					}
+					defer conn.Close()
+					inv, err := conn.Inspect(gctx)
+					if err != nil {
+						return fmt.Errorf("%s: %w", name, err)
+					}
+					if i == 0 {
+						src = inv
+					} else {
+						dst = inv
+					}
+					return nil
+				})
+			}
+			if err := g.Wait(); err != nil {
+				return err
+			}
+
+			a := planner.Assess(planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)})
+
+			if e.json {
+				if err := printJSON(e.out, a); err != nil {
+					return err
+				}
+			} else {
+				renderAssessment(e.out, args[0], args[1], src, dst, a)
+			}
+			if !a.Feasible {
+				return exitError{code: 2, msg: fmt.Sprintf("migration not feasible: %d blocker(s)", a.Count(planner.Blocker))}
+			}
+			return nil
+		},
+	}
+}
+
+func renderAssessment(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment) {
+	fmt.Fprintf(w, "Source       %s: %s %s, %s, %d tables\n", srcName, src.Flavor, src.Version, humanBytes(a.SourceBytes), a.SourceTables)
+	fmt.Fprintf(w, "Destination  %s: %s %s, database %q %s\n", dstName, dst.Flavor, dst.Version, dst.Database,
+		map[bool]string{true: "exists", false: "will be created"}[dst.DatabaseExists])
+	fmt.Fprintln(w)
+
+	sections := []struct {
+		sev   planner.Severity
+		title string
+	}{
+		{planner.Blocker, "Blockers"},
+		{planner.Warning, "Warnings"},
+		{planner.Info, "Notes"},
+	}
+	for _, s := range sections {
+		if a.Count(s.sev) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "%s:\n", s.title)
+		for _, f := range a.Findings {
+			if f.Severity != s.sev {
+				continue
+			}
+			fmt.Fprintf(w, "  - %s\n", f.Message)
+			if f.Hint != "" {
+				fmt.Fprintf(w, "    → %s\n", f.Hint)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+
+	if a.Strategy != planner.StrategyNone {
+		fmt.Fprintf(w, "Recommended strategy: %s (workers: %d)\n", a.Strategy, a.Workers)
+		for _, r := range a.Reasons {
+			fmt.Fprintf(w, "  - %s\n", r)
+		}
+		fmt.Fprintln(w)
+	}
+	if a.Feasible {
+		fmt.Fprintln(w, "Assessment: feasible.")
+	} else {
+		fmt.Fprintf(w, "Assessment: NOT feasible (%d blocker(s)).\n", a.Count(planner.Blocker))
+	}
+}

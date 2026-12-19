@@ -1,0 +1,135 @@
+// Package database defines the engine-neutral view of a database server that
+// the planner works from. Engine adapters (internal/database/mysql, later
+// postgres) fill these types in.
+package database
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Flavor is the server product.
+type Flavor string
+
+const (
+	FlavorMySQL   Flavor = "mysql"
+	FlavorMariaDB Flavor = "mariadb"
+)
+
+// Version is a parsed server version.
+type Version struct {
+	Major, Minor, Patch int
+	Raw                 string // As reported by VERSION(), e.g. "10.11.6-MariaDB-log".
+}
+
+func (v Version) String() string { return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch) }
+
+// Less reports whether v is older than o.
+func (v Version) Less(o Version) bool {
+	if v.Major != o.Major {
+		return v.Major < o.Major
+	}
+	if v.Minor != o.Minor {
+		return v.Minor < o.Minor
+	}
+	return v.Patch < o.Patch
+}
+
+// ParseVersion reads the leading "X.Y.Z" of a VERSION() string.
+// Some MariaDB builds report "5.5.5-10.x.y-MariaDB"; the 5.5.5 prefix is dropped.
+func ParseVersion(raw string) Version {
+	s := strings.TrimPrefix(raw, "5.5.5-")
+	if i := strings.IndexFunc(s, func(r rune) bool { return r != '.' && (r < '0' || r > '9') }); i >= 0 {
+		s = s[:i]
+	}
+	parts := strings.SplitN(s, ".", 3)
+	v := Version{Raw: raw}
+	nums := []*int{&v.Major, &v.Minor, &v.Patch}
+	for i, p := range parts {
+		n, _ := strconv.Atoi(p)
+		*nums[i] = n
+	}
+	return v
+}
+
+// Table is one base table.
+type Table struct {
+	Name          string `json:"name"`
+	Engine        string `json:"engine"`
+	EstimatedRows int64  `json:"estimated_rows"` // From information_schema: an estimate for InnoDB.
+	DataBytes     int64  `json:"data_bytes"`
+	IndexBytes    int64  `json:"index_bytes"`
+	Collation     string `json:"collation"`
+	HasPrimaryKey bool   `json:"has_primary_key"`
+	HasUniqueKey  bool   `json:"has_unique_key"` // A NOT NULL unique key can stand in for chunking.
+}
+
+// Binlog is the server's binary log and GTID setup, the base for later CDC.
+type Binlog struct {
+	Enabled  bool   `json:"enabled"`
+	Format   string `json:"format,omitempty"`    // ROW, STATEMENT, MIXED.
+	RowImage string `json:"row_image,omitempty"` // FULL, MINIMAL, NOBLOB.
+	GTIDMode string `json:"gtid_mode,omitempty"` // MySQL only; MariaDB always has GTIDs.
+}
+
+// Inventory is everything the planner needs to know about one side.
+type Inventory struct {
+	Flavor  Flavor  `json:"flavor"`
+	Version Version `json:"version"`
+
+	Database       string `json:"database"`
+	DatabaseExists bool   `json:"database_exists"`
+	Charset        string `json:"charset,omitempty"`
+	Collation      string `json:"collation,omitempty"`
+
+	Tables      []Table `json:"tables"`
+	Views       int     `json:"views"`
+	Triggers    int     `json:"triggers"`
+	Procedures  int     `json:"procedures"`
+	Functions   int     `json:"functions"`
+	Events      int     `json:"events"`
+	ForeignKeys int     `json:"foreign_keys"`
+
+	// CollationsUsed lists every table and column collation in the database.
+	CollationsUsed []string `json:"collations_used,omitempty"`
+	// CollationsSupported lists every collation the server knows.
+	CollationsSupported []string `json:"-"`
+
+	// Privileges held by the connecting user, global plus schema-level for Database.
+	Privileges []string `json:"privileges"`
+	// PrivilegesIncomplete is true when roles may grant privileges we cannot see.
+	PrivilegesIncomplete bool `json:"privileges_incomplete,omitempty"`
+
+	Binlog         Binlog `json:"binlog"`
+	MaxConnections int    `json:"max_connections"`
+	ReadOnly       bool   `json:"read_only"`
+	TimeZone       string `json:"time_zone,omitempty"`
+	SQLMode        string `json:"sql_mode,omitempty"`
+}
+
+// TotalBytes is data plus index size of all tables.
+func (i *Inventory) TotalBytes() int64 {
+	var n int64
+	for _, t := range i.Tables {
+		n += t.DataBytes + t.IndexBytes
+	}
+	return n
+}
+
+// HasPrivilege reports whether the user holds p (or ALL PRIVILEGES).
+func (i *Inventory) HasPrivilege(p string) bool {
+	for _, have := range i.Privileges {
+		if strings.EqualFold(have, p) || strings.EqualFold(have, "ALL PRIVILEGES") {
+			return true
+		}
+	}
+	return false
+}
+
+// Inspector reads an Inventory from a live server.
+type Inspector interface {
+	Inspect(ctx context.Context) (*Inventory, error)
+	Close() error
+}
