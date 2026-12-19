@@ -1,82 +1,60 @@
 # TugDB
 
-Move MySQL and MariaDB databases between servers — inspect, plan, migrate and verify — from one CLI.
+Move MySQL and MariaDB databases between servers safely: inspect, plan, migrate and verify, from one CLI.
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> Status: **Phase 1 (CLI foundation)**. TugDB can register connections, inspect servers and produce a migration assessment. It does not move data yet.
-> Full spec: [docs/dbshift.md](docs/dbshift.md) (written under the earlier working name DBShift).
-
-## Build
-
-Requires Go 1.27+. No cgo; the result is a single static binary.
+> **Status: Phase 1.** TugDB registers connections, inspects servers and tells you up front what would go wrong with a migration. It does not move data yet.
 
 ```bash
-make build          # → bin/tug
-make test           # unit tests
-make dev-db         # MySQL 8.4 + MariaDB 11.4 in Docker (ports 33306 / 33307)
+make build
+./bin/tug connection add old --host old-host.example.com --database shop --user migrator
+./bin/tug connection add new --host 127.0.0.1 --database shop --user root \
+    --ssh-host vps.example.com --ssh-user deploy --ssh-key ~/.ssh/id_ed25519
+./bin/tug plan old new
+```
+
+## Why
+
+Anyone can copy a database with `mydumper | ssh | myloader`. What that script can't do is tell you beforehand that the restore will crash, notice that your stored procedures were silently dropped, or catch that every row arrived but the app can't take orders anymore. TugDB is built around a catalogue of those failures ([ADR 0001](docs/decisions/0001-beat-the-script.md)).
+
+## See it in practice
+
+A full cPanel → VPS world runs in Docker on your laptop:
+
+```bash
+make lab-up && make lab-seed && PAUSE=1 make lab-demo
+```
+
+Walkthrough: [docs/guides/lab-demo.md](docs/guides/lab-demo.md).
+
+## Security, built in
+
+- Passwords live in the OS credential store, never in files, and are never accepted as flag values.
+- SSH host keys are always verified; unknown or changed keys are refused.
+- `inspect` and `plan` read metadata only, never your table data, and never write.
+
+## Documentation
+
+| | |
+|---|---|
+| [Getting started](docs/guides/getting-started.md) | Install, connections, `inspect`, `plan` |
+| [Lab demo](docs/guides/lab-demo.md) | The guided cPanel → VPS story |
+| [CLI reference](docs/reference/cli.md) | Every command, flag and check |
+| [Test lab guide](docs/guides/test-lab.md) | Servers, credentials, data, oracle, experiments |
+| [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
+| [Contributing](CONTRIBUTING.md) | Branches, pull requests, engineering rules |
+| [All docs](docs/README.md) | Decisions, research results, roadmap, original spec |
+
+## Development
+
+Requires Go 1.27+, plus Docker (e.g. Colima) for integration tests and the lab.
+
+```bash
+make build              # bin/tug, static, no cgo
+make test               # unit tests
+make dev-db             # MySQL 8.4 + MariaDB 11.4 (ports 33306 / 33307)
 make test-integration
 ```
 
-## Test lab: see it in practice
-
-A full cPanel → VPS world in Docker (fake cPanel host, SSH-only VPS with mydumper, MySQL and MariaDB destinations, network fault injection, hostile test data, and an independent correctness oracle):
-
-```bash
-make lab-up && make lab-seed && make lab-demo
-```
-
-See [tests/lab/README.md](tests/lab/README.md). The first findings are in [docs/spikes/SP-08-cpanel-restrictions.md](docs/spikes/SP-08-cpanel-restrictions.md).
-
-## Use
-
-```bash
-# Register connections. Passwords are prompted (hidden) and stored in the OS keychain.
-tug connection add source --host old-host.example.com --database shop --user migrator
-tug connection add dest --host 127.0.0.1 --database shop --user root \
-    --ssh-host vps.example.com --ssh-user deploy --ssh-key ~/.ssh/id_ed25519
-
-tug connection list
-tug connection test source
-
-tug inspect source --tables
-tug plan source dest          # exit code 2 when there are blockers
-tug plan source dest --json
-```
-
-On headless machines without a keychain, supply secrets as environment variables:
-`TUGDB_<CONNECTION>_PASSWORD`, `TUGDB_<CONNECTION>_SSH_PASSPHRASE`.
-
-Local state lives in `$TUGDB_HOME` or the OS config folder (`~/Library/Application Support/tugdb`, `~/.config/tugdb`), as `state.db` (mode 0600).
-
-## Layout
-
-```
-cmd/tug/                entry point (binary: tug)
-internal/app/           product name, binary name, version
-internal/cli/           Cobra commands: thin, parse → call → render
-internal/config/        local paths
-internal/connection/    connection model, validation, SSH tunnel
-internal/secrets/       OS keychain + env override; never in SQLite
-internal/database/      engine-neutral Inventory types
-internal/database/mysql MySQL + MariaDB adapter (connect, inspect)
-internal/engines/       detection of mydumper, mysqldump, xtrabackup…
-internal/planner/       pure assessment rules → findings + strategy
-internal/state/sqlite/  state DB (pure-Go SQLite) + embedded schema migrations
-```
-
-## Security rules already enforced
-
-- Passwords are never accepted as flag values (they would show in `ps` and shell history).
-- SSH host keys are verified against `~/.ssh/known_hosts`; unknown hosts are rejected.
-- `skip-verify` TLS prints a warning.
-- Inspection reads metadata only (information_schema, server variables), never table data.
-
-## Decisions
-
-Product and architecture decisions live in [docs/decisions/](docs/decisions/) and override the original spec where they differ:
-
-- [0001: Beat the 20-line script](docs/decisions/0001-beat-the-script.md): the failure catalogue that defines TugDB's value.
-- [0002: v1 scope is Phases 0–3](docs/decisions/0002-v1-scope.md): CDC, physical backups, dashboard and PostgreSQL wait until people ask.
-- [0003: Where the migration runs](docs/decisions/0003-execution-placement.md): a detached runner on a server, the destination by default.
-- [0004: Testing strategy](docs/decisions/0004-testing-strategy.md): independent correctness oracle, hostile data, failure tests, local lab.
+Work happens on branches from `develop`, merged by pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -30,7 +30,7 @@ var names = []string{
 func main() {
 	dsn := flag.String("dsn", "", "root DSN, e.g. root:pass@tcp(127.0.0.1:13306)/")
 	schema := flag.String("schema", "acct_shop", "schema to (re)create")
-	scale := flag.Int("scale", 1, "row multiplier (1 = about 10 MB)")
+	scale := flag.Int("scale", 1, "row multiplier (size ≈ 19 MB + 1.6 MB × scale)")
 	definer := flag.String("definer", "", "DEFINER for triggers, views and procedures, e.g. 'acct_olddev'@'localhost'")
 	bigBlobs := flag.Int("big-blobs", 3, "number of 6 MB blobs (larger than a 4 MB max_allowed_packet)")
 	flag.Parse()

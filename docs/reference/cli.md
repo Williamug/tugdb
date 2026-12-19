@@ -1,0 +1,151 @@
+# CLI reference
+
+```
+tug [global flags] <command> [arguments] [flags]
+```
+
+## Global flags
+
+| Flag | Description |
+|---|---|
+| `--home <dir>` | State folder. Default: `$TUGDB_HOME`, else the OS config folder (`~/Library/Application Support/tugdb`, `~/.config/tugdb`). |
+| `--json` | Print machine-readable JSON instead of text. |
+| `-v`, `--verbose` | Debug logging to stderr. Secrets are never logged. |
+| `-h`, `--help` | Help for any command. |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Error |
+| 2 | `plan`: the migration has blockers |
+
+---
+
+## `tug version`
+
+Prints the version. With `--json`: `{"name": "TugDB", "version": "…"}`.
+
+---
+
+## `tug connection add <name>`
+
+Registers a database connection. Tests it first and saves it only if the test succeeds.
+
+`<name>`: letters, digits, `-` and `_`, up to 63 characters.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--host <host>` | | Database host. With an SSH tunnel, it's resolved on the SSH server. |
+| `--port <n>` | `3306` | Database port. |
+| `--socket <path>` | | Unix socket path, instead of `--host`. Can't be combined with SSH. |
+| `--database <name>` | | Database (schema) name. **Required.** |
+| `--user <name>` | | Database user. **Required.** |
+| `--tls <mode>` | `preferred` | `disabled`, `preferred` (TLS if the server offers it), `required` (TLS with certificate verification), `skip-verify` (TLS without verification; prints a warning). |
+| `--timeout <duration>` | `10s` | Connection timeout, e.g. `30s`. |
+| `--ssh-host <host>` | | Connect through an SSH tunnel via this host. |
+| `--ssh-port <n>` | `22` | SSH port. |
+| `--ssh-user <name>` | | SSH user. Required with `--ssh-host`. |
+| `--ssh-key <path>` | | Private key. Without it, `ssh-agent` is used. |
+| `--ssh-passphrase` | | Prompt for the SSH key's passphrase and store it. |
+| `--password-stdin` | | Read the database password from standard input. |
+| `--no-password` | | The user has no password (e.g. socket authentication). |
+| `--skip-test` | | Save without testing the connection. |
+
+**Passwords:** read from a hidden prompt (or stdin) and stored in the OS credential store. If `TUGDB_<NAME>_PASSWORD` is set, it's used instead and nothing is stored.
+
+**SSH host keys:** checked against `~/.ssh/known_hosts` (or `$TUGDB_SSH_KNOWN_HOSTS`). Unknown or changed keys are refused.
+
+```bash
+tug connection add prod --host db.example.com --database shop --user migrator
+tug connection add vps --host 127.0.0.1 --database shop --user root \
+    --ssh-host vps.example.com --ssh-user deploy --ssh-key ~/.ssh/id_ed25519
+echo "$PW" | tug connection add cpanel --host cpanel.example.com --database acct_shop --user acct_mig --password-stdin
+```
+
+## `tug connection list` (alias `ls`)
+
+Lists registered connections: name, type (`tcp`, `socket`, `ssh-tunnel`), address, database, user and TLS mode. With `--json`: an array of connections (no secrets).
+
+## `tug connection test <name>`
+
+Connects and prints the server version and how long it took.
+
+## `tug connection remove <name>` (alias `rm`)
+
+Removes the connection and its stored secrets. The database itself is not touched.
+
+---
+
+## `tug inspect <connection>`
+
+Reads a server's and schema's metadata. It never reads table data.
+
+| Flag | Description |
+|---|---|
+| `--tables` | List every table with engine, estimated rows, data and index size, and key type. |
+
+Reports: engine and version, database charset and collation, size, table count, views, triggers, procedures, functions, events, foreign keys, storage engines, tables without keys, collations in use, binary log setup, `max_connections`, `read_only`, time zone, and the user's privileges.
+
+With `--json`, the output also includes object owners (`definers`), unreadable routines (`hidden_routines`), `max_allowed_packet` and the large-object column count.
+
+---
+
+## `tug plan <source> <destination>`
+
+Inspects both connections in parallel, checks whether the migration can work, and recommends a strategy. Nothing is written to either database.
+
+Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Recommended strategy**, **Assessment**. Exits with 2 when there are blockers.
+
+### Checks
+
+| Code | Severity | Fires when |
+|---|---|---|
+| `source.missing_database` | blocker | The source database doesn't exist or isn't visible |
+| `source.privilege.select` | blocker | The source user lacks SELECT |
+| `source.routines_unreadable` | blocker | The source user can't read some routine definitions |
+| `source.privilege.show_view` / `.trigger` / `.event` | warning | Views, triggers or events exist but can't be exported |
+| `compat.collation` | blocker | The destination lacks a collation the source uses |
+| `compat.cross_flavor` | warning | MySQL ↔ MariaDB |
+| `compat.downgrade` | warning | The destination is an older version |
+| `destination.privileges` | blocker | The destination user lacks privileges the objects need |
+| `destination.read_only` | blocker | The destination server is read-only |
+| `destination.not_empty` | warning | The destination database already has tables |
+| `objects.definer_missing` | warning | Objects are owned by accounts missing on the destination |
+| `settings.max_allowed_packet` | warning | The destination packet limit is smaller than the source's, and large columns exist |
+| `settings.sql_mode_removed` | warning | The source `sql_mode` has values MySQL 8 removed |
+| `consistency.non_transactional` | warning | Non-InnoDB tables exist |
+| `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
+| `strategy.fallback` | warning | Only mysqldump/mariadb-dump found locally |
+| `strategy.tools_not_local` | warning | MyDumper isn't installed on this machine |
+| `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
+| `settings.time_zone`, `settings.sql_mode` | note | Server settings differ |
+| `cdc.*` | note | Readiness for live migration (a later release) |
+
+When privileges may come from an active role, privilege blockers are downgraded to warnings, because roles aren't visible to the check.
+
+### JSON shape
+
+```json
+{
+  "feasible": false,
+  "strategy": "logical-parallel",
+  "reasons": ["…"],
+  "workers": 4,
+  "findings": [
+    {"severity": "blocker", "code": "source.routines_unreadable", "message": "…", "hint": "…"}
+  ],
+  "source_bytes": 21810176,
+  "source_tables": 10
+}
+```
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `TUGDB_HOME` | State folder |
+| `TUGDB_<NAME>_PASSWORD` | Database password for connection `<NAME>` (capitals; `-` becomes `_`) |
+| `TUGDB_<NAME>_SSH_PASSPHRASE` | SSH key passphrase for connection `<NAME>` |
+| `TUGDB_SSH_KNOWN_HOSTS` | Alternative `known_hosts` file |
