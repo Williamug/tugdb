@@ -30,6 +30,7 @@ func (c *Conn) Inspect(ctx context.Context) (*database.Inventory, error) {
 		{"objects", c.objects},
 		{"collations", c.collations},
 		{"privileges", c.privileges},
+		{"definers", c.definers},
 	}
 	for _, s := range steps {
 		if err := s.fn(ctx, inv); err != nil {
@@ -54,7 +55,7 @@ func (c *Conn) server(ctx context.Context, inv *database.Inventory) error {
 
 func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 	rows, err := c.DB.QueryContext(ctx, `SHOW GLOBAL VARIABLES WHERE Variable_name IN
-		('log_bin','binlog_format','binlog_row_image','gtid_mode','max_connections','read_only','time_zone','system_time_zone','sql_mode')`)
+		('log_bin','binlog_format','binlog_row_image','gtid_mode','max_connections','read_only','time_zone','system_time_zone','sql_mode','max_allowed_packet')`)
 	if err != nil {
 		return err
 	}
@@ -83,6 +84,7 @@ func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 		inv.TimeZone = "SYSTEM (" + vars["system_time_zone"] + ")"
 	}
 	inv.SQLMode = vars["sql_mode"]
+	inv.MaxAllowedPacket, _ = strconv.ParseInt(vars["max_allowed_packet"], 10, 64)
 	return nil
 }
 
@@ -236,6 +238,43 @@ func (c *Conn) privileges(ctx context.Context, inv *database.Inventory) error {
 	var role sql.NullString
 	if err := c.DB.QueryRowContext(ctx, "SELECT CURRENT_ROLE()").Scan(&role); err == nil {
 		inv.PrivilegesIncomplete = role.Valid && role.String != "" && role.String != "NONE"
+	}
+	return nil
+}
+
+// definers collects object DEFINERs, the server's accounts (when readable),
+// and the number of large-object columns.
+func (c *Conn) definers(ctx context.Context, inv *database.Inventory) error {
+	if inv.DatabaseExists {
+		defs, err := c.strings(ctx, `
+			SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?
+			UNION SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?
+			UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ?
+			UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`,
+			c.Database, c.Database, c.Database, c.Database)
+		if err != nil {
+			return err
+		}
+		inv.Definers = dedupe(defs)
+
+		hidden, err := c.strings(ctx, `
+			SELECT CONCAT(LOWER(ROUTINE_TYPE), ' ', ROUTINE_NAME) FROM information_schema.ROUTINES
+			WHERE ROUTINE_SCHEMA = ? AND ROUTINE_DEFINITION IS NULL`, c.Database)
+		if err != nil {
+			return err
+		}
+		inv.HiddenRoutines = dedupe(hidden)
+
+		if err := c.DB.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = ? AND DATA_TYPE IN ('mediumblob','longblob','mediumtext','longtext','json')`,
+			c.Database).Scan(&inv.LargeObjectColumns); err != nil {
+			return err
+		}
+	}
+	// Reading mysql.user needs a privilege many users lack; that is not an error.
+	if accts, err := c.strings(ctx, "SELECT CONCAT(User, '@', Host) FROM mysql.user"); err == nil {
+		inv.Accounts = dedupe(accts)
 	}
 	return nil
 }

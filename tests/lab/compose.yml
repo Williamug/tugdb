@@ -1,0 +1,95 @@
+# TugDB test lab (ADR 0004). Development only: every credential here is fake.
+#
+#   laptop ──ssh:2222──▶ vps (runner) ──▶ src-cpanel   (only via allowlisted IPs)
+#                           │         └─▶ toxiproxy ──▶ src-cpanel  (fault injection)
+#                           ├─▶ src-mysql
+#                           └─▶ dst-mysql, dst-mariadb
+#
+# Start with: make lab-up   (see tests/lab/README.md)
+name: tugdb-lab
+
+networks:
+  lab:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+services:
+  src-cpanel:
+    image: mariadb:10.6
+    environment:
+      MARIADB_ROOT_PASSWORD: root-pass   # The hosting provider's root, used only for seeding.
+    command: ["--skip-log-bin", "--character-set-server=utf8mb4"]
+    volumes:
+      - ./initdb/cpanel.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    ports: ["127.0.0.1:13306:3306"]
+    networks: { lab: { ipv4_address: 172.30.0.30 } }
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  src-mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root-pass
+    command: ["--log-bin=binlog", "--binlog-format=ROW", "--gtid-mode=ON", "--enforce-gtid-consistency=ON"]
+    volumes:
+      - ./initdb/vps-source.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    ports: ["127.0.0.1:13307:3306"]
+    networks: { lab: { ipv4_address: 172.30.0.31 } }
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot-pass"]
+      interval: 3s
+      retries: 40
+
+  dst-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root-pass
+    # Deliberately small, to trigger the max_allowed_packet failure (F7).
+    command: ["--max-allowed-packet=4M"]
+    volumes:
+      - ./initdb/destination.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    ports: ["127.0.0.1:13308:3306"]
+    networks: { lab: { ipv4_address: 172.30.0.40 } }
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot-pass"]
+      interval: 3s
+      retries: 40
+
+  dst-mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root-pass
+    volumes:
+      - ./initdb/destination.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    ports: ["127.0.0.1:13309:3306"]
+    networks: { lab: { ipv4_address: 172.30.0.41 } }
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy.json:/config/toxiproxy.json:ro
+    ports: ["127.0.0.1:8474:8474"]   # Control API, used by scripts/chaos.sh
+    networks: { lab: { ipv4_address: 172.30.0.20 } }
+
+  vps:
+    build: ./vps
+    volumes:
+      - ./.secrets/id_ed25519.pub:/lab/authorized_keys:ro
+    # A small staging disk, so "disk full" (F9) can be triggered on purpose.
+    tmpfs:
+      - /staging:size=512m,mode=0755
+    ports: ["127.0.0.1:2222:22"]
+    networks: { lab: { ipv4_address: 172.30.0.10 } }
+    depends_on:
+      src-cpanel: { condition: service_healthy }
+      src-mysql: { condition: service_healthy }
+      dst-mysql: { condition: service_healthy }
+      dst-mariadb: { condition: service_healthy }

@@ -102,6 +102,22 @@ type Inventory struct {
 	// PrivilegesIncomplete is true when roles may grant privileges we cannot see.
 	PrivilegesIncomplete bool `json:"privileges_incomplete,omitempty"`
 
+	// Definers are the distinct DEFINER accounts ("user@host") of views,
+	// triggers, routines and events in Database.
+	Definers []string `json:"definers,omitempty"`
+	// HiddenRoutines are procedures/functions whose body the connecting user
+	// cannot read (information_schema returns NULL). Dump tools export them as
+	// broken statements, e.g. MyDumper writes "(null);".
+	HiddenRoutines []string `json:"hidden_routines,omitempty"`
+	// Accounts lists every "user@host" on the server, or is nil when the
+	// connecting user cannot read mysql.user.
+	Accounts []string `json:"-"`
+
+	// MaxAllowedPacket is the largest packet (and so the largest single row) the server accepts.
+	MaxAllowedPacket int64 `json:"max_allowed_packet"`
+	// LargeObjectColumns counts MEDIUM/LONG BLOB and TEXT columns, which can hold rows above a small packet limit.
+	LargeObjectColumns int `json:"large_object_columns"`
+
 	Binlog         Binlog `json:"binlog"`
 	MaxConnections int    `json:"max_connections"`
 	ReadOnly       bool   `json:"read_only"`

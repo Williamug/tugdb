@@ -85,6 +85,10 @@ func Assess(in Input) *Assessment {
 		checkChunking,
 		checkServerSettings,
 		checkCDCReadiness,
+		checkDefiners,
+		checkPacketSize,
+		checkHiddenRoutines,
+		checkRemovedSQLModes,
 	}
 	for _, r := range rules {
 		r(in, a)
@@ -285,6 +289,89 @@ func checkCDCReadiness(in Input, a *Assessment) {
 	}
 }
 
+// checkDefiners catches objects owned by accounts missing on the destination (F6).
+// Restoring them fails unless the restore user may create objects for other
+// accounts (SUPER, SET_USER_ID on MySQL 8, SET USER on MariaDB 10.5+), and even
+// then they fail at runtime with "the user specified as a definer does not exist".
+func checkDefiners(in Input, a *Assessment) {
+	s, d := in.Source, in.Destination
+	if len(s.Definers) == 0 {
+		return
+	}
+	if d.Accounts == nil {
+		a.add(Info, "objects.definer_unknown",
+			fmt.Sprintf("Views, triggers or routines are owned by %s; the destination user cannot list accounts, so their presence there was not checked.", strings.Join(s.Definers, ", ")), "")
+		return
+	}
+	var missing []string
+	for _, def := range s.Definers {
+		if !slices.Contains(d.Accounts, def) {
+			missing = append(missing, def)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	canSetDefiner := d.HasPrivilege("SUPER") || d.HasPrivilege("SET_USER_ID") || d.HasPrivilege("SET USER")
+	msg := fmt.Sprintf("Views, triggers or routines are owned by account(s) that do not exist on the destination: %s.", strings.Join(missing, ", "))
+	if !canSetDefiner {
+		msg += " The destination user also cannot create objects for other accounts, so restoring them will fail."
+	} else {
+		msg += " They would be created, but fail at runtime with \"the user specified as a definer does not exist\"."
+	}
+	a.add(Warning, "objects.definer_missing", msg,
+		"Create the account(s) on the destination, or have the objects re-owned by the restore user (TugDB will offer this when migrating).")
+}
+
+// checkPacketSize catches rows that may exceed the destination's max_allowed_packet (F7).
+func checkPacketSize(in Input, a *Assessment) {
+	s, d := in.Source, in.Destination
+	if s.LargeObjectColumns == 0 || d.MaxAllowedPacket == 0 || s.MaxAllowedPacket == 0 {
+		return
+	}
+	if d.MaxAllowedPacket < s.MaxAllowedPacket {
+		a.add(Warning, "settings.max_allowed_packet",
+			fmt.Sprintf("Destination max_allowed_packet (%s) is smaller than the source's (%s), and %d large BLOB/TEXT/JSON column(s) may hold rows that will not fit.",
+				mib(d.MaxAllowedPacket), mib(s.MaxAllowedPacket), s.LargeObjectColumns),
+			fmt.Sprintf("Raise max_allowed_packet on the destination to at least %s (SET GLOBAL max_allowed_packet, and in my.cnf).", mib(s.MaxAllowedPacket)))
+	}
+}
+
+// checkHiddenRoutines: routines whose body the source user cannot read would be
+// exported as broken statements and lost (F17, found in the lab: MyDumper
+// writes "(null);" and MyLoader then crashes, leaving a half-restored schema).
+func checkHiddenRoutines(in Input, a *Assessment) {
+	if len(in.Source.HiddenRoutines) == 0 {
+		return
+	}
+	a.add(Blocker, "source.routines_unreadable",
+		fmt.Sprintf("The source user cannot read the definition of: %s. They would be lost or break the restore.", strings.Join(in.Source.HiddenRoutines, ", ")),
+		"Connect as the account that owns them (their DEFINER), or grant SHOW CREATE ROUTINE (MariaDB 11.3+, MySQL 8.0.20+) or SELECT on mysql.proc (MariaDB) / SUPER.")
+}
+
+// checkRemovedSQLModes: MySQL 8.0 removed sql_mode values that MariaDB and
+// MySQL 5.7 still emit, so dumps carrying them fail on MySQL 8 (F18, found in the lab).
+func checkRemovedSQLModes(in Input, a *Assessment) {
+	d := in.Destination
+	if d.Flavor != database.FlavorMySQL || d.Version.Major < 8 {
+		return
+	}
+	var removed []string
+	for _, m := range []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS", "DB2", "MAXDB", "MSSQL", "MYSQL323", "MYSQL40", "ORACLE", "POSTGRESQL"} {
+		if slices.Contains(strings.Split(in.Source.SQLMode, ","), m) {
+			removed = append(removed, m)
+		}
+	}
+	if len(removed) == 0 {
+		return
+	}
+	a.add(Warning, "settings.sql_mode_removed",
+		fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. Dumps that replay the source sql_mode fail on the destination.", strings.Join(removed, ", "), d.Version),
+		"TugDB strips these modes when migrating; hand-written scripts must do the same.")
+}
+
+func mib(n int64) string { return fmt.Sprintf("%d MiB", n/(1<<20)) }
+
 func chooseStrategy(in Input, a *Assessment) {
 	t := in.Tools
 	switch {
@@ -300,10 +387,13 @@ func chooseStrategy(in Input, a *Assessment) {
 			"Using the slower native fallback (mysqldump/mariadb-dump). Large databases will take noticeably longer.",
 			"Install mydumper for parallel migration: https://github.com/mydumper/mydumper")
 	default:
-		a.Strategy = StrategyNone
-		a.add(Blocker, "strategy.no_tools", "No supported extraction tool found (mydumper or mysqldump/mariadb-dump).",
-			"Install mydumper, or the MySQL/MariaDB client tools.")
-		return
+		// Per ADR 0003 the tools run on the runner server, not on this machine,
+		// so their absence here is not a blocker. Phase 2 checks the runner.
+		a.Strategy = StrategyLogicalMyDumper
+		a.Reasons = append(a.Reasons, "Logical migration only needs a database connection, so it works on shared hosting and managed databases.")
+		a.add(Warning, "strategy.tools_not_local",
+			"MyDumper/MyLoader are not installed on this machine. They are needed on the runner server (usually the destination), which is checked once migration support lands.",
+			"On the destination server, install the official release from https://github.com/mydumper/mydumper/releases (distribution packages such as Ubuntu 24.04's apt mydumper 0.10.1 are years out of date).")
 	}
 	a.Reasons = append(a.Reasons, "Tool detection checked this machine only; Phase 2 will place execution on a server so data does not pass through your computer.")
 

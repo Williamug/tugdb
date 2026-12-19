@@ -30,8 +30,8 @@ So TugDB's value is **preventing failed or silently wrong migrations**. Every fe
 | F3 | Destination already has data | Silently mixes or overwrites | Warning, then explicit confirmation | planner + migrate | ✅ plan / ⏳ migrate |
 | F4 | MyISAM tables written during the dump | Inconsistent copy, no warning | Warning, with an explanation | planner | ✅ Phase 1 |
 | F5 | Tables without a primary key | Fine, but can't resume | Warning; table copied whole | planner | ✅ Phase 1 |
-| F6 | Views, triggers or routines with a `DEFINER` user that doesn't exist on the destination | Objects fail to create, or fail at runtime | Blocker or warning, with a fix (rewrite DEFINER or create the user) | planner | ⏳ add |
-| F7 | `max_allowed_packet` on the destination smaller than the largest row or statement | Import fails on big BLOB/TEXT rows | Warning with the required value | planner | ⏳ add |
+| F6 | Views, triggers or routines with a `DEFINER` user that doesn't exist on the destination | Restore looks perfect; inserts through triggers fail at runtime (seen in the lab) | Warning in `plan`, with a fix (create the user, or re-own the objects) | planner | ✅ plan |
+| F7 | `max_allowed_packet` on the destination smaller than the largest row or statement | Import fails on big BLOB/TEXT rows | Warning with the required value | planner | ✅ plan |
 | F8 | Different `sql_mode` (strict) rejects zero dates or truncated values | Import errors, or rows quietly altered | Warning listing the risky modes | planner | ✅ partial |
 | F9 | Not enough disk on the destination | Fails at 80% after hours | Pre-check on the runner (ADR 0003) | runner | ⏳ Phase 2 |
 | F10 | Source not reachable *from the destination* (cPanel Remote MySQL allowlist) | Fails right away, cause unclear | `plan` tests connectivity from the runner | runner | ⏳ Phase 2 |
@@ -41,11 +41,16 @@ So TugDB's value is **preventing failed or silently wrong migrations**. Every fe
 | F14 | Character-set damage (latin1 data declared as utf8, double encoding) | Garbled text found weeks later | Checksum mismatch flags it | verify | ⏳ Phase 3 |
 | F15 | Time zone differences shift TIMESTAMP values | Silent | Note in `plan`, checked by verification | planner + verify | ✅ note / ⏳ verify |
 | F16 | Overloading a production source | Site slows down | Worker caps and throttling | runner | ⏳ Phase 3 |
+| F17 | Routines owned by another account are unreadable to the migration user | MyDumper writes `(null);`, MyLoader crashes, view left as a table, routines lost (lab, SP-08) | **Blocker** in `plan`, with the grant or account to use | planner | ✅ plan |
+| F18 | Source `sql_mode` has values MySQL 8 removed (e.g. `NO_AUTO_CREATE_USER` from MariaDB) | MyLoader fails and crashes (lab, SP-08) | Warning in `plan`; runner strips removed modes | planner + runner | ✅ plan / ⏳ runner |
+| F19 | Dump tool skips triggers, routines and events by default | Silently missing objects | Always exported; verification compares object lists | runner + verify | ⏳ Phase 2 |
+| F20 | Dump tool exit codes are unreliable (exit 1 on warnings with a complete dump, 0 isn't proof either) | Script stops on a good dump, or trusts a bad one | Success judged from outputs plus verification, never exit codes alone | runner + verify | ⏳ Phase 2 |
+| F21 | No RELOAD privilege plus MyISAM tables: no consistent snapshot is possible | Inconsistent copy with no warning | Plain statement in `plan`; recommend offline cutover | planner | ✅ plan (partial) |
 
 New failure modes found in testing or in user reports are added here first, then built.
 
 ## Consequences
 
 - "Done" for v1 means every row in this table has a test (see `tests/failures/`, to be created in Phase 3).
-- Marketing writes itself: "TugDB catches these 16 ways a migration goes wrong."
+- Marketing writes itself: "TugDB catches these 21 ways a migration goes wrong." (F17–F21 were found by the lab on its first day.)
 - Features that catch no failure on this list are out of scope until v1 ships.

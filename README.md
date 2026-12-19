@@ -18,6 +18,16 @@ make dev-db         # MySQL 8.4 + MariaDB 11.4 in Docker (ports 33306 / 33307)
 make test-integration
 ```
 
+## Test lab: see it in practice
+
+A full cPanel → VPS world in Docker (fake cPanel host, SSH-only VPS with mydumper, MySQL and MariaDB destinations, network fault injection, hostile test data, and an independent correctness oracle):
+
+```bash
+make lab-up && make lab-seed && make lab-demo
+```
+
+See [tests/lab/README.md](tests/lab/README.md). The first findings are in [docs/spikes/SP-08-cpanel-restrictions.md](docs/spikes/SP-08-cpanel-restrictions.md).
+
 ## Use
 
 ```bash
