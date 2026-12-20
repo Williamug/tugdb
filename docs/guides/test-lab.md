@@ -93,7 +93,7 @@ The lab's TugDB state lives in `tests/lab/.secrets/tug-home`, separate from your
 | `audit_log` | MyISAM, no key |
 | `sessions_nokey` | InnoDB with no key and duplicate rows |
 | `json_docs` | Nested JSON with unsorted keys, unicode, a 2⁵³+1 integer, NULLs |
-| `dates_edge` | Zero dates, `'2019-00-15'`, the extremes of every temporal type, DST transitions, negative `TIME` |
+| `dates_edge` | Zero dates, `'2019-00-15'`, invalid dates (`'2024-02-30'`, stored under `ALLOW_INVALID_DATES`), the extremes of every temporal type, DST transitions, negative `TIME` |
 | `numbers_edge` | `BIT(8)`, `BIGINT UNSIGNED` max, `TINYINT` min, `-0.0`, the smallest and largest `DOUBLE` |
 
 Objects: a view, a trigger, a procedure and a function, all with `DEFINER = acct_olddev@localhost`.

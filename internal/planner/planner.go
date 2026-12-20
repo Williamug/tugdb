@@ -443,7 +443,7 @@ func checkRemovedSQLModes(in Input, a *Assessment) {
 	}
 	if _, dropped := StripRemovedModes(in.Source.SQLMode); len(dropped) > 0 {
 		a.add(Info, "settings.sql_mode_removed",
-			fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. TugDB leaves it out of the dump; it only affected GRANT statements and how table definitions are displayed, so no data or object behaviour changes.", strings.Join(dropped, ", "), d.Version),
+			fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. TugDB leaves it out (the dump never carries it, and triggers and routines get their sql_mode without it); it only affected GRANT statements and how table definitions are displayed, so no data or object behaviour changes.", strings.Join(dropped, ", "), d.Version),
 			"Nothing to do. (Hand-written mydumper/mysqldump scripts crash on this.)")
 	}
 }

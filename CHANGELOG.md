@@ -1,8 +1,37 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F26) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F27) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: MySQL 8 and RELOAD sources (`fix/mysql8-source-locks`)
+## Unreleased: values and objects kept exactly (`fix/zero-dates`)
+
+**Before:** two kinds of silent change got past a "successful" restore.
+- **F26, data:** MyDumper writes its session `sql_mode` into the dump, and MyLoader restores under it. With `NO_ZERO_IN_DATE` and no strict mode, `2019-00-15` became `0000-00-00`. Under any mode without `ALLOW_INVALID_DATES`, `2024-02-30` did too. Lab: MySQL 8.0 → 8.4 lost 4 of 6 dates in a test table; MariaDB 10.6 → 11.4 lost the invalid date. MyLoader logged only `Warnings found during INSERT … (null)`.
+- **F27, objects:** MyDumper recreates every trigger, routine and event under that same session mode, not the one it was created with. The lab's objects had an empty `sql_mode` on cPanel, but `STRICT_TRANS_TABLES,…` on the MySQL 8.4 copy, where the trigger now rejects inserts the original accepted. This happened on **every** migration, and no verifier checked it.
+
+**Now:**
+- **Data:** MyDumper dumps, and so MyLoader restores, under one fixed mode, `NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION,ALLOW_INVALID_DATES`:
+  - no zero-date rules or strict mode, which change or reject stored dates;
+  - `ALLOW_INVALID_DATES`, so dates like `2024-02-30` stay as they are;
+  - id 0 stays 0;
+  - a missing storage engine fails instead of being swapped;
+  - nothing that changes parsing or values, and no value MySQL 8 removed (this replaces PR #4's per-source cleaning; F18 stays covered).
+- **Objects:** after MyLoader, the runner recreates each trigger, routine and event whose `sql_mode` differs from the source's, under the source's mode (without the values MySQL 8 removed, on MySQL 8). It uses the object's own definition from the destination, with its character set and time zone. If the new definition is refused, the object is put back. The restore stage reports `3 trigger(s)/routine(s)/event(s) given back their source sql_mode`.
+- **Verification:** TugDB and the oracle (separately written) both compare each object's `sql_mode`. Both now flag copies made by earlier versions.
+- **Lab data:** `dates_edge` has a row 7 with `2024-02-30` and `2023-02-29 12:00:00`, so every lab migration checks F26. The lab database has 9723 rows.
+
+**Found in the lab** (SP-08 findings 26–27):
+- An override replaces MyDumper's session `sql_mode` exactly; MyDumper otherwise adds `NO_AUTO_VALUE_ON_ZERO` itself.
+- MariaDB reports `ALLOW_INVALID_DATES` of *routines* as `INVALID_DATES`, the old `mysql.proc` name, which neither server accepts in `SET`. TugDB and the oracle translate it.
+
+**Verified in the lab:**
+- **Hostile table** (zero-part, invalid and zero dates, a zero-date default, id 0 in an auto-increment column), from MySQL 8.0 and MariaDB 10.6 into MySQL 8.4 and MariaDB 11.4: MyDumper's own mode changed or crashed on all four routes; with the fix, all four were byte-identical.
+- **cPanel story** into MariaDB 11.4 and MySQL 8.4: completed, 3 objects given back their mode, oracle IDENTICAL including `sql_mode identical (3 objects)`; the trigger still fires on both.
+- **The MySQL 8.0 → 8.4 migration that exposed F26:** completed, IDENTICAL.
+- **MariaDB objects created under `NO_AUTO_CREATE_USER,STRICT_ALL_TABLES,ALLOW_INVALID_DATES`** (procedure, event, trigger) → MySQL 8.4: all three became `STRICT_ALL_TABLES,ALLOW_INVALID_DATES`, IDENTICAL.
+- **Copies made by the previous version:** both verifiers flag their object modes.
+- **Unit tests:** for the data mode, mode normalization and the alias.
+
+## MySQL 8 and RELOAD sources (PR #8)
 
 **Before:** two kinds of source couldn't be dumped at all (F24). MyDumper stopped before copying anything:
 - a MySQL 8 user with RELOAD but not BACKUP_ADMIN: `LOCK INSTANCE FOR BACKUP` was refused;

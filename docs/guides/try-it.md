@@ -139,9 +139,9 @@ Deploying the runner to deploy@127.0.0.1:2222…
 Migration mig-20261220-061146-383b started on deploy@127.0.0.1:2222.
 
 [1/5] preflight ✓  0s  mydumper 1.0.19, myloader 1.0.19
-[2/5] extract   ✓  200ms  683.4 KiB staged, 9722 rows, matches source counts
-[3/5] restore   ✓  600ms
-[4/5] verify    ✓  300ms  10 tables, 9722 rows, content identical (checksum), all objects present
+[2/5] extract   ✓  200ms  683.0 KiB staged, 9723 rows, matches source counts
+[3/5] restore   ✓  700ms  3 trigger(s)/routine(s)/event(s) given back their source sql_mode
+[4/5] verify    ✓  200ms  10 tables, 9723 rows, content identical (checksum), all objects present
 [5/5] cleanup   ✓  0s  staged dump deleted
 
 Verification (checksum): passed
@@ -155,7 +155,7 @@ What each stage did, on the VPS:
 |---|---|
 | preflight | Checked that MyDumper is installed and recent, that both databases are reachable **from the VPS**, and that there's disk space |
 | extract | Dumped the cPanel database to the VPS disk, then checked the dump holds exactly as many rows as the source |
-| restore | Loaded it into MariaDB 11.4 |
+| restore | Loaded it into MariaDB 11.4, keeping every value exactly as stored, then gave the trigger and routines back the `sql_mode` they had on cPanel (an ordinary dump changes it, and with it how they behave) |
 | verify | Compared both sides: same tables, views, triggers, routines and foreign keys, every owner exists, and **every row has the same content** (each server computed a checksum of its own rows) |
 | cleanup | Deleted the temporary dump |
 
@@ -261,7 +261,7 @@ tug migrate cpanel vps-mysql --definers reown
 make lab-oracle PORT=13308
 ```
 
-The summary shows `sql_mode NO_AUTO_CREATE_USER left out of the dump`. The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
+The summary shows `sql_mode NO_AUTO_CREATE_USER left out of triggers' and routines' sql_mode`. The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
 
 If the limit is changed between `plan` and the migration, or the measurement doesn't finish within a minute, the server makes the same check exactly, after the dump and **before writing anything** to the destination.
 
@@ -353,7 +353,7 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 8 | `! tests/lab/scripts/lab.sh tug logs <id>` | The runner's log from the server |
 | 9 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` | "Measuring the largest rows…", a **Blocker**: 10.9 MiB row vs 4.0 MiB limit; the `sql_mode` note |
 | 9 | `! tests/lab/scripts/lab.sh fix-packet` | The "VPS admin" raises `max_allowed_packet` |
-| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, `completed` |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of triggers' and routines' sql_mode`, `completed` |
 | 9 | `! make lab-oracle PORT=13308` | `ORACLE: IDENTICAL` (MariaDB 10.6 → MySQL 8.4) |
 | 10 | `! tests/lab/scripts/lab.sh sql dst-mariadb "UPDATE customers SET name=CONCAT(name,' ') WHERE id=1; SELECT name = 'José Müller' AS looks_equal FROM customers WHERE id=1"` | `looks_equal 1`: SQL can't see the damage |
 | 10 | `! tests/lab/scripts/lab.sh tug verify cpanel vps-mariadb` | `customers … different`, `content differs in id 1–16`, `FAILED` |

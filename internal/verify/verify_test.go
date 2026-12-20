@@ -108,3 +108,18 @@ func TestProblem(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSQLMode(t *testing.T) {
+	cases := map[string]string{
+		"":                                  "",
+		"STRICT_TRANS_TABLES,NO_ZERO_DATE":  "NO_ZERO_DATE,STRICT_TRANS_TABLES",
+		"no_zero_date, strict_trans_tables": "NO_ZERO_DATE,STRICT_TRANS_TABLES",
+		"NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION": "NO_ENGINE_SUBSTITUTION",
+		"NO_AUTO_CREATE_USER":                        "",
+	}
+	for in, want := range cases {
+		if got := NormalizeSQLMode(in); got != want {
+			t.Errorf("NormalizeSQLMode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

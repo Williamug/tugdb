@@ -118,7 +118,7 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `settings.max_allowed_packet` | blocker / warning | Blocker when the measured largest row doesn't fit the destination's `max_allowed_packet`; warning when it couldn't be measured |
 | `settings.max_allowed_packet_ok` | note | The destination's limit is smaller than the source's, but the measured largest row fits |
 | `settings.sql_mode_incompatible` | blocker | The source uses a compatibility `sql_mode` (`ORACLE`, `MSSQL`, …) that MySQL 8 removed |
-| `settings.sql_mode_removed` | note | Harmless removed values (`NO_AUTO_CREATE_USER`, …) will be left out of the dump |
+| `settings.sql_mode_removed` | note | Harmless removed values (`NO_AUTO_CREATE_USER`, …) will be left out |
 | `consistency.non_transactional` | warning | Non-InnoDB tables exist |
 | `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
 | `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
@@ -161,7 +161,7 @@ Where it runs: the destination's SSH host; else the source's; else it refuses. W
 
 Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; or owners are missing and `--definers` isn't given.
 
-Into MySQL 8, `sql_mode` values it removed but that never affected data (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of the dump; the summary says so.
+Data is copied under a `sql_mode` that keeps every stored value, and triggers, routines and events get their source `sql_mode` back after the restore. Into MySQL 8, values it removed but that never affected anything (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of those; the summary says so.
 
 Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped. With RELOAD and non-InnoDB tables, the global read lock is held until those tables are copied, so the application's writes wait meanwhile. On MySQL without BACKUP_ADMIN, schema changes during the copy aren't blocked. The summary's `Snapshot` line says which applies.
 

@@ -175,7 +175,91 @@ func compareObjects(ctx context.Context, src, dst Side, r *Result) (srcTables, d
 			srcTables, dstTables = a, b
 		}
 	}
+	oc, err := compareObjectModes(ctx, src, dst)
+	if err != nil {
+		return nil, nil, err
+	}
+	r.Objects = append(r.Objects, oc)
+	r.Passed = r.Passed && oc.Match
 	return srcTables, dstTables, nil
+}
+
+// compareObjectModes compares the sql_mode of each trigger, routine and
+// event present on both sides. It changes how they behave (F27).
+func compareObjectModes(ctx context.Context, src, dst Side) (ObjectCheck, error) {
+	read := func(s Side) (map[string]string, error) {
+		rows, err := s.DB.QueryContext(ctx, `
+			SELECT CONCAT('trigger ', TRIGGER_NAME), SQL_MODE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?
+			UNION ALL SELECT CONCAT(LOWER(ROUTINE_TYPE), ' ', ROUTINE_NAME), SQL_MODE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ?
+			UNION ALL SELECT CONCAT('event ', EVENT_NAME), SQL_MODE FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`,
+			s.Database, s.Database, s.Database)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]string{}
+		for rows.Next() {
+			var name, mode string
+			if err := rows.Scan(&name, &mode); err != nil {
+				return nil, err
+			}
+			out[name] = NormalizeSQLMode(mode)
+		}
+		return out, rows.Err()
+	}
+	a, err := read(src)
+	if err != nil {
+		return ObjectCheck{}, fmt.Errorf("read source object sql_mode: %w", err)
+	}
+	b, err := read(dst)
+	if err != nil {
+		return ObjectCheck{}, fmt.Errorf("read destination object sql_mode: %w", err)
+	}
+	oc := ObjectCheck{Kind: "sql_mode of triggers/routines/events", Match: true}
+	show := func(m string) string {
+		if m == "" {
+			return "''"
+		}
+		return m
+	}
+	for name, ma := range a {
+		mb, ok := b[name]
+		if !ok {
+			continue // a missing object is reported with its kind
+		}
+		// Only differing objects are listed, to keep the message readable.
+		if ma != mb {
+			oc.Match = false
+			oc.Source = append(oc.Source, name+"="+show(ma))
+			oc.Destination = append(oc.Destination, name+"="+show(mb))
+		}
+	}
+	slices.Sort(oc.Source)
+	slices.Sort(oc.Destination)
+	return oc, nil
+}
+
+// harmlessRemoved are sql_mode values MySQL 8 removed that never affected
+// data or behaviour (F18); TugDB leaves them out on the way to MySQL 8.
+var harmlessRemoved = []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS"}
+
+// NormalizeSQLMode returns mode in a form two servers can be compared by,
+// and set: upper case, sorted, without the harmless values MySQL 8 removed.
+// MariaDB reports ALLOW_INVALID_DATES of routines as INVALID_DATES (the
+// old mysql.proc name, which it refuses in SET), so that is translated.
+func NormalizeSQLMode(mode string) string {
+	var out []string
+	for _, m := range strings.Split(mode, ",") {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if m == "INVALID_DATES" {
+			m = "ALLOW_INVALID_DATES"
+		}
+		if m != "" && !slices.Contains(harmlessRemoved, m) {
+			out = append(out, m)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(slices.Compact(out), ",")
 }
 
 // checkDefiners: objects whose owner does not exist fail at runtime even
