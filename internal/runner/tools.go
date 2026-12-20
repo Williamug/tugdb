@@ -41,10 +41,6 @@ func AtLeast(v, min [3]int) bool {
 	return true
 }
 
-// DefaultsFile renders a MySQL option file for one tool. Credentials go here,
-// never on a command line, where they would show in `ps` (spec §23).
-// sqlMode, when not nil, becomes the tool's session sql_mode.
-//
 // DataSQLMode is the sql_mode MyDumper dumps under. MyDumper writes its
 // session sql_mode into every dump file and MyLoader restores under it
 // (SP-08 #14-16), so this decides how values are written back. It keeps
@@ -59,7 +55,11 @@ func AtLeast(v, min [3]int) bool {
 // after the restore (F27, objects.go).
 const DataSQLMode = "NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION,ALLOW_INVALID_DATES"
 
-func DefaultsFile(group string, e Endpoint, password string, sqlMode *string) string {
+// DefaultsFile renders a MySQL option file for one tool. Credentials go here,
+// never on a command line, where they would show in `ps` (spec §23).
+// sqlMode, when not nil, becomes the tool's session sql_mode; sessionVars
+// are further "name=value" settings for the tool's sessions.
+func DefaultsFile(group string, e Endpoint, password string, sqlMode *string, sessionVars ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s]\n", group)
 	fmt.Fprintf(&b, "host=%s\nport=%d\nuser=%s\n", e.Host, e.Port, e.User)
@@ -69,8 +69,14 @@ func DefaultsFile(group string, e Endpoint, password string, sqlMode *string) st
 	if mode := sslMode(e.TLS); mode != "" {
 		fmt.Fprintf(&b, "ssl-mode=%s\n", mode)
 	}
+	if sqlMode != nil || len(sessionVars) > 0 {
+		fmt.Fprintf(&b, "[%s_session_variables]\n", group)
+	}
 	if sqlMode != nil {
-		fmt.Fprintf(&b, "[%s_session_variables]\nSQL_MODE='%s'\n", group, *sqlMode)
+		fmt.Fprintf(&b, "SQL_MODE='%s'\n", *sqlMode)
+	}
+	for _, v := range sessionVars {
+		fmt.Fprintln(&b, v)
 	}
 	return b.String()
 }

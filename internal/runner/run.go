@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/williamug/tugdb/internal/database/mysql"
+	"github.com/williamug/tugdb/internal/throttle"
 )
 
 // Runner executes one job in its run folder.
@@ -28,6 +31,72 @@ type Runner struct {
 	// folder (F12); prev is the state the previous attempt left.
 	Resume bool
 	prev   *State
+
+	// load measures the source's load for throttling (F16); nil when
+	// throttling is off or the load can't be measured.
+	load      *throttle.Monitor
+	closeLoad func()
+}
+
+// ThrottleTimeout is net_write_timeout for MyDumper's sessions while
+// throttling: a frozen MyDumper stops reading, and with the default of 60
+// seconds the server aborts its query after a minute's pause (lab).
+const ThrottleTimeout = 86400
+
+// startLoadMonitor opens the connection that measures the source's load.
+// Throttling is a protection, not a requirement: if the load can't be
+// measured, the migration goes on unthrottled and says so.
+func (r *Runner) startLoadMonitor(ctx context.Context) {
+	r.closeLoad = func() {}
+	if r.job.MaxLoad <= 0 {
+		return
+	}
+	c, err := mysql.Open(ctx, endpointConn("source", r.job.Source), mysql.Secrets{Password: r.secrets.SourcePassword})
+	if err == nil {
+		c.DB.SetMaxOpenConns(1)
+		if r.load, err = throttle.NewMonitor(ctx, c.DB); err != nil {
+			c.Close()
+		} else {
+			r.closeLoad = func() { c.Close() }
+		}
+	}
+	if err != nil {
+		r.load = nil
+		r.warn(fmt.Sprintf("Throttling is off: the source's load can't be measured (%v).", err))
+	}
+}
+
+// throttle returns a throttle for one stage's work on the source, or nil.
+// While it pauses, state.json says so, for tug status.
+func (r *Runner) throttle(stage string) *throttle.Throttle {
+	if r.load == nil {
+		return nil
+	}
+	t := &throttle.Throttle{Loader: r.load, Limit: r.job.MaxLoad}
+	t.OnChange = func(paused bool, load int) {
+		r.mu.Lock()
+		if paused {
+			r.state.Throttled = fmt.Sprintf("%s paused: the source is busy (%d queries running; limit %d)", stage, load, r.job.MaxLoad)
+		} else {
+			r.state.Throttled = ""
+		}
+		r.mu.Unlock()
+		if paused {
+			r.Log.Info("throttle: paused", "stage", stage, "load", load, "limit", r.job.MaxLoad)
+		} else {
+			r.Log.Info("throttle: resumed", "stage", stage)
+		}
+		r.save()
+	}
+	return t
+}
+
+// withPauses appends a stage's throttle summary to its result.
+func withPauses(detail string, t *throttle.Throttle) string {
+	if s := t.Summary(); s != "" {
+		return detail + "; " + s
+	}
+	return detail
 }
 
 // Run executes the job and returns when it has finished or failed. The state
@@ -63,6 +132,8 @@ func (r *Runner) Run(ctx context.Context) error {
 		err = r.job.Validate()
 	}
 	if err == nil {
+		r.startLoadMonitor(ctx)
+		defer r.closeLoad()
 		err = r.pipeline(ctx)
 	}
 	r.removeDefaultsFiles()
@@ -157,7 +228,11 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 	}
 
 	dataMode := DataSQLMode
-	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, &dataMode)), 0o600); err != nil {
+	var sessionVars []string
+	if r.job.MaxLoad > 0 {
+		sessionVars = append(sessionVars, fmt.Sprintf("net_write_timeout=%d", ThrottleTimeout))
+	}
+	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, &dataMode, sessionVars...)), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword, nil)), 0o600); err != nil {
@@ -170,6 +245,12 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 }
 
 func (r *Runner) extract(ctx context.Context) (string, error) {
+	th := r.throttle("extract")
+	detail, err := r.extractWith(ctx, th)
+	return withPauses(detail, th), err
+}
+
+func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string, error) {
 	dump := filepath.Join(r.Dir, DumpDir)
 	reused, reuse := r.reusableDump()
 	if !reuse {
@@ -180,8 +261,24 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 		}
 		logPath := filepath.Join(r.Dir, "extract.log")
 		stop := r.watchSize(dump)
-		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath)
+		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath,
+			func(p *os.Process) func() {
+				if th == nil {
+					return func() {}
+				}
+				// Freeze MyDumper while the source is busy.
+				th.OnPause = func() {
+					if err := freeze(p); err != nil {
+						r.Log.Warn("throttle: cannot pause mydumper", "err", err)
+					}
+				}
+				th.OnResume = func() { thaw(p) }
+				return th.Start(ctx)
+			})
 		stop()
+		if th != nil {
+			th.OnPause, th.OnResume = nil, nil
+		}
 		if err != nil {
 			return "", err
 		}
@@ -200,7 +297,9 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read dump metadata: %w", err)
 	}
-	source, err := SourceCounts(ctx, &r.job, r.secrets)
+	stopTh := th.Start(ctx)
+	source, err := SourceCounts(ctx, &r.job, r.secrets, th.Wait)
+	stopTh()
 	if err != nil {
 		return "", err
 	}
@@ -284,7 +383,7 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 // runMyLoader runs MyLoader and explains a failure.
 func (r *Runner) runMyLoader(ctx context.Context, args []string) error {
 	logPath := filepath.Join(r.Dir, "restore.log")
-	code, err := r.tool(ctx, "myloader", args, logPath)
+	code, err := r.tool(ctx, "myloader", args, logPath, nil)
 	if err != nil {
 		return err
 	}
@@ -336,7 +435,15 @@ func explainRestoreFailure(err error, logPath string) error {
 }
 
 func (r *Runner) verify(ctx context.Context) (string, error) {
-	v, err := RunVerify(ctx, &r.job, r.secrets)
+	th := r.throttle("verify")
+	stop := th.Start(ctx)
+	detail, err := r.verifyWith(ctx, th)
+	stop()
+	return withPauses(detail, th), err
+}
+
+func (r *Runner) verifyWith(ctx context.Context, th *throttle.Throttle) (string, error) {
+	v, err := RunVerify(ctx, &r.job, r.secrets, th.Wait)
 	if err != nil {
 		return "", err
 	}
@@ -371,8 +478,10 @@ func (r *Runner) cleanup(context.Context) (string, error) {
 	return "staged dump deleted", nil
 }
 
-// tool runs an external program with its output in logPath and returns its exit code.
-func (r *Runner) tool(ctx context.Context, name string, args []string, logPath string) (int, error) {
+// tool runs an external program with its output in logPath and returns its
+// exit code. onStart, if set, is called with the started process and returns
+// a function called when it has ended.
+func (r *Runner) tool(ctx context.Context, name string, args []string, logPath string, onStart func(*os.Process) func()) (int, error) {
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
@@ -388,7 +497,15 @@ func (r *Runner) tool(ctx context.Context, name string, args []string, logPath s
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.Stdout, cmd.Stderr = f, f
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("start %s: %w", name, err)
+	}
+	ended := func() {}
+	if onStart != nil {
+		ended = onStart(cmd.Process)
+	}
+	err = cmd.Wait()
+	ended()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.ExitCode(), nil

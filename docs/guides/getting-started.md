@@ -106,7 +106,8 @@ What `plan` checks today:
 - `sql_mode` values the destination no longer accepts;
 - `FLOAT` columns, which every logical copy keeps to 6 significant digits;
 - MyISAM tables (no consistent snapshot) and tables without keys (no resumable chunks);
-- shared-hosting limits (no RELOAD privilege) and live-migration readiness.
+- shared-hosting limits (no RELOAD privilege) and live-migration readiness;
+- how busy the source is right now, and the load at which the migration will pause (`--max-load`).
 
 Each check maps to a row in the [failure catalogue](../decisions/0001-beat-the-script.md).
 

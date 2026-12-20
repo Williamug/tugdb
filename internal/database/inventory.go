@@ -127,6 +127,10 @@ type Inventory struct {
 	// logical copy keeps their values to 6 significant digits (F30).
 	FloatColumns []string `json:"float_columns,omitempty"`
 
+	// ThreadsRunning is how many queries the server was running when
+	// inspected, not counting the inspection's own: its load (F16).
+	ThreadsRunning int `json:"threads_running"`
+
 	Binlog         Binlog `json:"binlog"`
 	MaxConnections int    `json:"max_connections"`
 	ReadOnly       bool   `json:"read_only"`

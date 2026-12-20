@@ -22,7 +22,7 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 
 | File | Contents | Lifetime |
 |---|---|---|
-| `job.json` | What to do: endpoints (no passwords), lock mode, definer mode, overwrite, workers, source table list | Kept |
+| `job.json` | What to do: endpoints (no passwords), lock mode, definer mode, overwrite, workers, throttle limit (`max_load`), source table list | Kept |
 | `secrets.json` | The two database passwords | Deleted by the runner as soon as it has read them |
 | `source.cnf`, `destination.cnf` | MySQL option files for MyDumper/MyLoader, mode `0600` | Deleted when the run ends, even on failure |
 | `state.json` | Status, stages, warnings, verification result; written atomically | Kept |
@@ -36,6 +36,26 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 Passwords never appear on a command line (`ps` shows every user's arguments) and never in a log.
 
 The runner is started with `setsid nohup … &`, so it survives the SSH session closing. `tug status` reads `state.json`, and if it says "running" but the process is gone, reports it as failed.
+
+## Throttling
+
+A migration reads the whole source, which can slow a busy production site down (F16). The runner watches the source and pauses its work there while the source is busier than `--max-load`.
+
+**The load** is `Threads_running` (queries running at that moment) minus the running connections that come from the runner's own host: MyDumper's and verification's queries are running too, and counting them would make the migration pause itself. The runner measures it every second over one connection of its own. Any user may read `Threads_running`. A user without the PROCESS privilege (shared hosting) sees only its own connections in the process list, which are exactly the ones to subtract. If the load can't be measured, the migration goes on unthrottled and adds a warning.
+
+**The limit** defaults to 25 running queries, or 20% above the source's load when the plan ran if that is higher, so an already busy server doesn't stop the migration from the first second. `--max-load off` disables it.
+
+| Stage | While the source is busy |
+|---|---|
+| extract | MyDumper is frozen (`SIGSTOP`) and continued (`SIGCONT`) after 3 seconds in a row at or under the limit. Its sessions get `net_write_timeout=86400`: a frozen client stops reading, and with the default of 60 seconds the server aborts its query after a minute (lab: `Lost connection to MySQL server during query`, exit 1). The exact row counts on the source wait before each table. |
+| restore (resume only) | The comparison of each destination table with the source waits before each table. The restore itself writes to the destination and isn't throttled. |
+| verify | Waits before each table. A table already being checksummed finishes. |
+
+`state.json` has `throttled` while paused, which `tug status` shows, and each stage's result says how often and how long it paused.
+
+**Not used: MyDumper's `--throttle`.** It only lengthens the sleep between its queries, by microseconds, and a dump streams each table through few long queries: under three times the limit, extraction took 0.7 s instead of 0.5 s, and its log never mentioned it.
+
+**Pausing has a cost.** A consistent snapshot stays open while paused, so on a busy InnoDB source the undo history grows until the copy finishes. A source that stays busier than the limit keeps the migration paused; `tug status` says so, and a higher `--max-load` lets it go on.
 
 ## Resuming
 

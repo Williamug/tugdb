@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/williamug/tugdb/internal/throttle"
 	"github.com/williamug/tugdb/internal/verify"
 )
 
@@ -14,6 +15,7 @@ func newVerifyCmd(e *env) *cobra.Command {
 		level   string
 		workers int
 		tables  []string
+		maxLoad string
 	)
 	cmd := &cobra.Command{
 		Use:   "verify <source> <destination>",
@@ -43,6 +45,9 @@ Exit code 1 means the databases differ.`,
 			if level != verify.Checksum && level != verify.Quick {
 				return fmt.Errorf("--level must be %s or %s, not %q", verify.Checksum, verify.Quick, level)
 			}
+			if _, err := throttle.ParseLimit(maxLoad, 0); err != nil {
+				return err
+			}
 			_, src, err := e.open(ctx, args[0])
 			if err != nil {
 				return err
@@ -54,11 +59,32 @@ Exit code 1 means the databases differ.`,
 			}
 			defer dst.Close()
 
+			// Throttle on the source's load (F16): each table waits while the
+			// source runs more queries than the limit, not counting ours.
+			var th *throttle.Throttle
+			if mon, err := throttle.NewMonitor(ctx, src.DB); err != nil {
+				fmt.Fprintf(e.errOut, "Throttling is off: the source's load can't be measured (%v).\n", err)
+			} else if now, err := mon.Load(ctx); err != nil {
+				fmt.Fprintf(e.errOut, "Throttling is off: the source's load can't be measured (%v).\n", err)
+			} else if limit, _ := throttle.ParseLimit(maxLoad, now); limit > 0 {
+				th = &throttle.Throttle{Loader: mon, Limit: limit, OnChange: func(paused bool, load int) {
+					if paused {
+						fmt.Fprintf(e.errOut, "Paused: the source is busy (%d queries running; limit %d).\n", load, limit)
+					} else {
+						fmt.Fprintln(e.errOut, "Resumed: the source is quieter.")
+					}
+				}}
+			}
+			stop := th.Start(ctx)
 			fmt.Fprintf(e.errOut, "Comparing %s → %s (%s)…\n", args[0], args[1], level)
 			r, err := verify.Compare(ctx,
 				verify.Side{DB: src.DB, Database: src.Database},
 				verify.Side{DB: dst.DB, Database: dst.Database},
-				verify.Options{Level: level, Workers: workers, Tables: tables})
+				verify.Options{Level: level, Workers: workers, Tables: tables, Wait: th.Wait})
+			stop()
+			if s := th.Summary(); s != "" {
+				fmt.Fprintf(e.errOut, "Verification %s.\n", s)
+			}
 			if err != nil {
 				return err
 			}
@@ -97,5 +123,6 @@ Exit code 1 means the databases differ.`,
 	f.StringVar(&level, "level", verify.Checksum, "checksum (every row's content) or quick (row counts and objects)")
 	f.IntVar(&workers, "workers", 4, "tables compared in parallel")
 	f.StringArrayVar(&tables, "table", nil, "compare only this table (repeatable)")
+	f.StringVar(&maxLoad, "max-load", "", "wait before each table while the source runs more than this many queries (not counting ours); off to disable (default: 25, or 20% above the source's load if higher)")
 	return cmd
 }

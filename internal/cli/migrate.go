@@ -23,6 +23,7 @@ import (
 	"github.com/williamug/tugdb/internal/runner"
 	"github.com/williamug/tugdb/internal/secrets"
 	"github.com/williamug/tugdb/internal/state/sqlite"
+	"github.com/williamug/tugdb/internal/throttle"
 	"github.com/williamug/tugdb/internal/verify"
 )
 
@@ -35,6 +36,9 @@ func newMigrateCmd(e *env) *cobra.Command {
 		// convertCollations: collations the destination lacks become their
 		// closest equivalent (F28).
 		convertCollations bool
+		// maxLoad: pause work on the source while it runs more queries
+		// than this (F16); "" is the default, "off" disables it.
+		maxLoad string
 	)
 	cmd := &cobra.Command{
 		Use:   "migrate <source> <destination>",
@@ -50,10 +54,14 @@ The migration stops before copying anything if the plan has blockers, and it
 asks before writing to the destination.`,
 		Example: `  tug migrate cpanel vps
   tug migrate cpanel vps --definers reown --yes
-  tug migrate old new --overwrite --detach`,
+  tug migrate old new --overwrite --detach
+  tug migrate shop vps --max-load 50`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if _, err := throttle.ParseLimit(maxLoad, 0); err != nil {
+				return err
+			}
 			srcName, dstName := args[0], args[1]
 			if srcName == dstName {
 				return errors.New("source and destination are the same connection")
@@ -96,9 +104,10 @@ asks before writing to the destination.`,
 			if workers == 0 {
 				workers = a.Workers
 			}
+			limit, _ := throttle.ParseLimit(maxLoad, src.ThreadsRunning)
 
 			// 2. Show exactly what will happen, then ask.
-			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, locking.Explanation, definers, workers, opts.Overwrite)
+			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, locking.Explanation, definers, workers, opts.Overwrite, limit)
 			if !yes {
 				ok, err := confirm(cmd.InOrStdin(), e.errOut, "Start the migration?")
 				if err != nil {
@@ -153,7 +162,7 @@ asks before writing to the destination.`,
 				Source: place.Source, Destination: place.Destination,
 				SourceFlavor: string(src.Flavor), DestinationFlavor: string(dst.Flavor),
 				CollationMap: collationMap(convertCollations, src, dst),
-				Workers:      workers, LockMode: locking.Mode, Definers: definers,
+				Workers:      workers, LockMode: locking.Mode, Definers: definers, MaxLoad: limit,
 				SkipDDLLocks: locking.SkipDDLLocks, NonTransactional: locking.NonTransactional,
 				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging, VerifyLevel: verifyLevel,
 				SourceBytes: src.TotalBytes(),
@@ -194,12 +203,13 @@ asks before writing to the destination.`,
 	f.BoolVar(&opts.KeepStaging, "keep-staging", false, "keep the staged dump on the server after a verified migration")
 	f.BoolVar(&detach, "detach", false, "start the migration and return without following it")
 	f.BoolVar(&convertCollations, "convert-collations", false, "convert collations the destination lacks (MySQL 8's utf8mb4_0900_ai_ci on older MariaDB) to their closest equivalent; tug plan --convert-collations shows what changes")
+	f.StringVar(&maxLoad, "max-load", "", "pause work on the source while it runs more than this many queries (not counting the migration's own); off to disable (default: 25, or 20% above the source's load if higher)")
 	f.StringVar(&verifyLevel, "verify", verify.Checksum, "verification after the restore: checksum (every row's content) or quick (row counts only, for very large databases)")
 	return cmd
 }
 
 func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment,
-	p *migrate.Placement, lockWhy, definers string, workers int, overwrite bool) {
+	p *migrate.Placement, lockWhy, definers string, workers int, overwrite bool, maxLoad int) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Source       %s: %s %s, %s, %d tables  (%s)\n", srcName, src.Flavor, src.Version, humanBytes(a.SourceBytes), a.SourceTables, p.Source)
 	fmt.Fprintf(w, "Destination  %s: %s %s  (%s)\n", dstName, dst.Flavor, dst.Version, p.Destination)
@@ -221,6 +231,11 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 		fmt.Fprintf(w, "sql_mode     %s left out of triggers' and routines' sql_mode (MySQL 8 rejects it; no effect on data)\n", strings.Join(dropped, ", "))
 	}
 	fmt.Fprintf(w, "Workers      %d\n", workers)
+	if maxLoad > 0 {
+		fmt.Fprintf(w, "Throttle     work on the source pauses while it runs more than %d queries (now: %d; --max-load)\n", maxLoad, src.ThreadsRunning)
+	} else {
+		fmt.Fprintf(w, "Throttle     off (--max-load off): the source is read at full speed however busy it is\n")
+	}
 	if overwrite {
 		fmt.Fprintf(w, "Overwrite    YES: existing tables with the same names in %q are dropped and replaced\n", dst.Database)
 	}
@@ -275,6 +290,7 @@ func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id stri
 	began := time.Now()
 	fmt.Fprintf(e.errOut, "Following progress (Ctrl-C detaches; the migration keeps running).\n\n")
 	shown := map[string]string{}
+	var throttled string
 	var lastBytes int64
 	lastBytesAt := time.Time{}
 	for {
@@ -292,12 +308,22 @@ func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id stri
 				return fmt.Errorf("the resumed runner has not reported after a minute; see %s logs %s", app.Binary, id)
 			}
 		default:
+			// A pause that ended is shown before the stage it let finish; a
+			// new pause after the stage it holds up.
+			if throttled != "" && st.Throttled != throttled {
+				fmt.Fprintf(e.out, "      resumed: the source is quieter\n")
+				throttled = ""
+			}
 			for i, s := range st.Stages {
 				if shown[s.Name] == s.Status || s.Status == "pending" {
 					continue
 				}
 				shown[s.Name] = s.Status
 				renderStage(e.out, i+1, len(st.Stages), s)
+			}
+			if st.Throttled != "" && st.Throttled != throttled && st.Status == runner.StatusRunning {
+				fmt.Fprintf(e.out, "      %s\n", st.Throttled)
+				throttled = st.Throttled
 			}
 			if st.Stage("extract").Status == "running" && st.StagingBytes != lastBytes && time.Since(lastBytesAt) > 5*time.Second {
 				fmt.Fprintf(e.out, "      %s staged so far\n", humanBytes(st.StagingBytes))

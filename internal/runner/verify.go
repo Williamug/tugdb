@@ -22,8 +22,9 @@ func endpointConn(name string, e Endpoint) *connection.Connection {
 }
 
 // RunVerify compares the destination with the source after a restore, at
-// the job's verification level (checksum unless --verify quick).
-func RunVerify(ctx context.Context, j *Job, sec Secrets) (*Verify, error) {
+// the job's verification level (checksum unless --verify quick). wait is
+// called before each table (the throttle, F16).
+func RunVerify(ctx context.Context, j *Job, sec Secrets, wait func(context.Context) error) (*Verify, error) {
 	src, err := mysql.Open(ctx, endpointConn("source", j.Source), mysql.Secrets{Password: sec.SourcePassword})
 	if err != nil {
 		return nil, fmt.Errorf("connect to source: %w", err)
@@ -37,11 +38,12 @@ func RunVerify(ctx context.Context, j *Job, sec Secrets) (*Verify, error) {
 	return verify.Compare(ctx,
 		verify.Side{DB: src.DB, Database: j.Source.Database},
 		verify.Side{DB: dst.DB, Database: j.Destination.Database},
-		verify.Options{Level: j.VerifyLevel, Workers: j.Workers})
+		verify.Options{Level: j.VerifyLevel, Workers: j.Workers, Wait: wait})
 }
 
-// SourceCounts returns exact row counts for every table on the source.
-func SourceCounts(ctx context.Context, j *Job, sec Secrets) (map[string]int64, error) {
+// SourceCounts returns exact row counts for every table on the source. wait
+// is called before each count (the throttle, F16).
+func SourceCounts(ctx context.Context, j *Job, sec Secrets, wait func(context.Context) error) (map[string]int64, error) {
 	src, err := mysql.Open(ctx, endpointConn("source", j.Source), mysql.Secrets{Password: sec.SourcePassword})
 	if err != nil {
 		return nil, fmt.Errorf("connect to source: %w", err)
@@ -49,6 +51,9 @@ func SourceCounts(ctx context.Context, j *Job, sec Secrets) (map[string]int64, e
 	defer src.Close()
 	out := map[string]int64{}
 	for _, t := range j.SourceTables {
+		if err := wait(ctx); err != nil {
+			return nil, err
+		}
 		if out[t], err = count(ctx, src, j.Source.Database, t); err != nil {
 			return nil, err
 		}

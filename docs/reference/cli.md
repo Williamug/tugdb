@@ -163,6 +163,7 @@ Plans, asks, then copies the source database to the destination through a runner
 | `--detach` | Start and return without following progress. |
 | `--convert-collations` | Convert table and column collations the destination lacks to their closest equivalent: MySQL 8's `utf8mb4_0900_ai_ci` → `utf8mb4_unicode_520_nopad_ci` and `utf8mb4_0900_bin` → `utf8mb4_nopad_bin` on MariaDB before 11.4.5 (F28). Only the schema changes; data is copied as is and verified. Run `tug plan --convert-collations` first to see what changes. Other collations without an equivalent stay blocked. |
 | `--verify checksum\|quick` | Verification after the restore. `checksum` (default): object lists, owners, row counts and the content of every row. `quick`: object lists, owners and exact row counts only, for very large databases. |
+| `--max-load <n>\|off` | Pause work on the source while it runs more than `n` queries at once, not counting the migration's own (F16). Default: 25, or 20% above the source's load when the plan ran, if that is higher. `off`: read the source at full speed however busy it is. [How it works](runner.md#throttling). |
 
 Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.
 
@@ -171,6 +172,15 @@ Refuses before copying when: the plan has blockers (exit 2); the destination isn
 Data is copied under a `sql_mode` that keeps every stored value, and triggers, routines and events get their source `sql_mode` back after the restore. Into MySQL 8, values it removed but that never affected anything (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of those; the summary says so.
 
 Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped. With RELOAD and non-InnoDB tables, the global read lock is held until those tables are copied, so the application's writes wait meanwhile. On MySQL without BACKUP_ADMIN, schema changes during the copy aren't blocked. The summary's `Snapshot` line says which applies.
+
+While the source is busier than `--max-load`, the progress shows it, and the stage's result says how long it waited:
+
+```
+[2/5] extract   …
+      extract paused: the source is busy (40 queries running; limit 10)
+      resumed: the source is quieter
+[2/5] extract   ✓  8.2s  683.0 KiB staged, 9723 rows, matches source counts; paused 1× for 8s while the source was busy (up to 40 queries running; limit 10)
+```
 
 Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
 
@@ -199,6 +209,8 @@ It shows where the previous attempt stopped and asks before starting. Refused wh
 [4/5] verify    ✓  200ms  10 tables, 9723 rows, content identical (checksum), all objects present
 ```
 
+The migration keeps its `--max-load`; resume's comparison with the source and its row counts wait while the source is busy, too.
+
 Exit codes as for `tug migrate`.
 
 ---
@@ -212,6 +224,7 @@ Checks that the destination database matches the source, row by row. Both are on
 | `--level checksum\|quick` | `checksum` | `quick` skips the content and compares row counts and objects. Both levels compare each table's columns, indexes and foreign keys. |
 | `--table <name>` | all | Compare only this table (repeatable). Objects are still compared. |
 | `--workers <n>` | `4` | Tables compared in parallel. |
+| `--max-load <n>\|off` | 25, or 20% above the source's load | Before each table, wait while the source runs more than `n` queries, not counting this comparison's own (F16). |
 
 ```
 TABLE           SOURCE ROWS  DESTINATION ROWS  CONTENT
@@ -235,6 +248,8 @@ Without an id: lists migrations started from this computer, with the status last
 | Flag | Description |
 |---|---|
 | `-f`, `--follow` | Keep following until the migration finishes (Ctrl-C detaches). |
+
+While the migration is paused because the source is busy, a line says so (`extract paused: the source is busy (40 queries running; limit 10)`).
 
 With `--json` and an id, prints the runner's state file.
 

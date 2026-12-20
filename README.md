@@ -4,7 +4,7 @@ Move MySQL and MariaDB databases between servers safely. TugDB tells you before 
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> **Status: v1 in progress, not released yet.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished. Still to come for v1: throttling to protect a busy production source. Build it from source (below).
+> **Status: v1 in progress, not released yet.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Build it from source (below).
 
 ## Why TugDB exists
 
@@ -82,6 +82,7 @@ A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 30 with 
 | MySQL 8 → MariaDB schema differences (`ENCRYPTION`, MySQL 8 collations) | The dump's schema is adjusted; tables in MySQL 8's default collation are converted on request (`--convert-collations`), with the differences stated |
 | Rows present but different | A checksum of every row on both servers, narrowed to key ranges so the report says where |
 | `FLOAT` values rounded to 6 digits by every logical dump | `plan` names the columns before anything is copied; verification compares them at the precision a copy keeps, and `DOUBLE` exactly |
+| Copying slows a busy production site down | The runner pauses its work on the source while it runs more than `--max-load` queries (its own not counted), and says so |
 | A server crash or kill halfway | `tug resume` keeps every table proven identical (rows, indexes, foreign keys) and reloads only the rest, reusing the dump if the source hasn't changed |
 | The dump tool exiting "successfully" with part of the data | Row counts in the dump are checked against the source before restoring |
 

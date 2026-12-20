@@ -86,6 +86,12 @@ func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 	}
 	inv.SQLMode = vars["sql_mode"]
 	inv.MaxAllowedPacket, _ = strconv.ParseInt(vars["max_allowed_packet"], 10, 64)
+	var name string
+	var running int
+	if err := c.DB.QueryRowContext(ctx, "SHOW GLOBAL STATUS LIKE 'Threads_running'").Scan(&name, &running); err != nil {
+		return err
+	}
+	inv.ThreadsRunning = max(running-1, 0) // this query is running too
 	return nil
 }
 
