@@ -203,7 +203,7 @@ The state folder is created with permissions `0700` and the database with `0600`
 
 - `plan` inspects from your machine (or through the SSH tunnel). The runner re-checks reachability from the server before it moves anything ([ADR 0003](../decisions/0003-execution-placement.md)).
 - `plan` warns if MyDumper is missing **on your computer**; what matters is the server, which the runner checks in preflight.
-- No resume: a failed migration starts again from the beginning (Phase 3).
+- Resume works per table: a table that was partly loaded is loaded again whole, not from the chunk where it stopped.
 - Into MySQL 8 from a source using a compatibility `sql_mode` (`ORACLE`, `MSSQL`, `DB2`, …): blocked, because dropping it could change how routines behave. Harmless removed values such as `NO_AUTO_CREATE_USER` are handled automatically.
 - Both databases must be reachable from one server. Tunnelling from one SSH host to another isn't supported yet.
 - The runner needs a Linux server (amd64 or arm64).

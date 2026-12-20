@@ -2,7 +2,38 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: hands-on step 11, and restoring as an ordinary user (`lab/convert-collations-step`)
+## Unreleased: resume (`feat/resume`)
+
+**Before:** a migration that failed or was interrupted (server reboot, out-of-memory kill, network loss) could only be started again from zero, with `--overwrite` (F12).
+
+**Now: `tug resume <id>`** continues it on its server, in the same run folder.
+- **The dump is reused** if the previous attempt finished and checked it, so the source isn't read again. Its row counts are compared with the source first. If the source changed, the old dump is discarded and nothing is written; the next resume copies the source afresh.
+- **Destination tables are kept only if proven identical** to the source: every row (checksum), its columns, indexes and foreign keys. The others, and every view, are dropped and loaded again whole (MyLoader `--tables-list`). Triggers, routines and events are recreated and given back their source `sql_mode`. A half-loaded table is never trusted.
+- **Verification** runs at the end as usual.
+- **Refusals:** a completed migration, one still running, and one whose MyDumper or MyLoader is still working on the server after the runner died. MyLoader renames its process `myloader_loader`, which the check matches.
+- **Failure messages** now end with `tug resume <id>`. `follow` waits for the resumed attempt's own state, so it never shows the previous attempt's result as the new one's.
+
+**Verification now compares each table's indexes and foreign keys** (and the independent oracle compares indexes). MyLoader adds secondary indexes after a table's rows and foreign keys last. An interrupted restore can therefore leave a table with every row but without them, and verification used to pass such a copy.
+
+**New lab helper and guide step:** `lab.sh crash-runner` kills the runner and MyLoader with `kill -9` once the restore has started, like a power cut. Try-it step 12 walks through crash, status, resume and the oracle; its commands are in the guide's table.
+
+**Verified in the lab:**
+
+| Case | Result |
+|---|---|
+| Crash mid-restore, 582,020 rows into MariaDB 11.4 | 8 tables kept, 2 reloaded; IDENTICAL (oracle too) |
+| Crash during extract | Half-written dump not reused, source copied again; IDENTICAL |
+| Crash before the destination database existed | Everything loaded; IDENTICAL |
+| Source changed between attempts | The old dump refused and discarded; the next resume copied afresh; IDENTICAL |
+| Runner killed, MyLoader still loading | Resume refused, naming the process; once MyLoader had finished alone, nothing was reloaded; IDENTICAL |
+| Completed migration | Refused |
+| MySQL 8.0 → MariaDB into a renamed database, crash mid-restore | Dump reused, 1 table reloaded; oracle IDENTICAL |
+| The guide's step 12 with the story database | `orders` had all 5000 rows but not yet its foreign key; it was reloaded; IDENTICAL |
+| `make lab-e2e` into MariaDB 11.4 and MySQL 8.4, and step 11's MySQL 8.0 → MariaDB 10.6 | No false alarms from the new index and foreign key comparison |
+
+In the MySQL 8.0 → MariaDB run, TugDB's verification flagged one `float` printed differently by the two servers, while the oracle said IDENTICAL. That false alarm in the checksum predates this change and is fixed in its own change.
+
+## Hands-on step 11, and restoring as an ordinary user (PR #14)
 
 **Try-it step 11: converting MySQL 8's collation.** A new lab helper, `lab.sh mysql8-app`, sets up:
 - an app database on MySQL 8.0 in `utf8mb4_0900_ai_ci`, with `'a'` and `'a '` in one unique key, accents, an emoji, a `0900_bin` column, a view and a trigger;

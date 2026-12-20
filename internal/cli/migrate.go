@@ -265,6 +265,14 @@ func removedModes(src, dst *database.Inventory) []string {
 
 // follow shows the runner's progress until it finishes. Ctrl-C detaches.
 func (e *env) follow(ctx context.Context, server *migrate.Server, id string) error {
+	return e.followAttempt(ctx, server, id, 0)
+}
+
+// followAttempt follows a migration, ignoring the state file until attempt
+// minAttempt or later has written it: right after a resume, the file still
+// describes the previous attempt.
+func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id string, minAttempt int) error {
+	began := time.Now()
 	fmt.Fprintf(e.errOut, "Following progress (Ctrl-C detaches; the migration keeps running).\n\n")
 	shown := map[string]string{}
 	var lastBytes int64
@@ -278,6 +286,11 @@ func (e *env) follow(ctx context.Context, server *migrate.Server, id string) err
 		case errors.Is(err, migrate.ErrNoState):
 		case err != nil:
 			return err
+		case max(st.Attempt, 1) < minAttempt:
+			// The new attempt hasn't written its state yet.
+			if time.Since(began) > time.Minute {
+				return fmt.Errorf("the resumed runner has not reported after a minute; see %s logs %s", app.Binary, id)
+			}
 		default:
 			for i, s := range st.Stages {
 				if shown[s.Name] == s.Status || s.Status == "pending" {
@@ -336,12 +349,13 @@ func renderResult(w io.Writer, st *runner.State) {
 		fmt.Fprintf(w, "\nMigration %s FAILED: %s\n", st.ID, st.Error)
 		fmt.Fprintln(w, "The source was not changed.")
 		if r := st.Stage("restore"); r != nil && r.Status != "pending" && r.Status != "skipped" {
-			fmt.Fprintln(w, "The destination may hold a partial copy: fix the cause and run the migration again with --overwrite.")
+			fmt.Fprintln(w, "The destination may hold a partial copy.")
 		}
 		if st.StagingBytes > 0 && st.Stage("cleanup").Status != "done" {
-			fmt.Fprintf(w, "The staged dump (%s) was kept on the server for diagnosis in %s.\n", humanBytes(st.StagingBytes), runner.RunDir(st.ID))
+			fmt.Fprintf(w, "The staged dump (%s) was kept on the server in %s.\n", humanBytes(st.StagingBytes), runner.RunDir(st.ID))
 		}
 		fmt.Fprintf(w, "Logs: %s logs %s  (tool output: --tool extract|restore)\n", app.Binary, st.ID)
+		fmt.Fprintf(w, "Fix the cause, then continue from what was finished: %s resume %s\n", app.Binary, st.ID)
 	}
 }
 

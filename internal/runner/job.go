@@ -117,9 +117,13 @@ type State struct {
 	Warnings     []string     `json:"warnings,omitempty"`
 	Verify       *Verify      `json:"verify,omitempty"`
 	Error        string       `json:"error,omitempty"`
-	StartedAt    time.Time    `json:"started_at"`
-	FinishedAt   *time.Time   `json:"finished_at,omitempty"`
-	UpdatedAt    time.Time    `json:"updated_at"`
+	// Attempt counts runs of this migration: 2 and up are resumes (F12).
+	Attempt int `json:"attempt,omitempty"`
+	// PreviousError is why the previous attempt stopped.
+	PreviousError string     `json:"previous_error,omitempty"`
+	StartedAt     time.Time  `json:"started_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // Stage returns the named stage.

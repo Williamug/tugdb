@@ -4,7 +4,7 @@ Move MySQL and MariaDB databases between servers safely. TugDB tells you before 
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> **Status: v1 in progress, not released yet.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. Still to come for v1: resuming an interrupted migration, and throttling to protect a busy production source. Build it from source (below).
+> **Status: v1 in progress, not released yet.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished. Still to come for v1: throttling to protect a busy production source. Build it from source (below).
 
 ## Why TugDB exists
 
@@ -81,6 +81,7 @@ A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 29 with 
 | No consistent snapshot possible (no RELOAD privilege plus MyISAM tables) | Said plainly in `plan`, in the summary before starting and in the result |
 | MySQL 8 → MariaDB schema differences (`ENCRYPTION`, MySQL 8 collations) | The dump's schema is adjusted; tables in MySQL 8's default collation are converted on request (`--convert-collations`), with the differences stated |
 | Rows present but different | A checksum of every row on both servers, narrowed to key ranges so the report says where |
+| A server crash or kill halfway | `tug resume` keeps every table proven identical (rows, indexes, foreign keys) and reloads only the rest, reusing the dump if the source hasn't changed |
 | The dump tool exiting "successfully" with part of the data | Row counts in the dump are checked against the source before restoring |
 
 ## Tested routes
@@ -125,6 +126,7 @@ To try it without real servers, **[Try TugDB yourself](docs/guides/try-it.md)** 
 | `tug plan <source> <destination>` | Check feasibility and recommend a strategy; moves no data |
 | `tug migrate <source> <destination>` | Copy the database through a runner on a server, then verify it |
 | `tug verify <source> <destination>` | Compare two databases row by row; reads only |
+| `tug resume <id>` | Continue a failed or interrupted migration, keeping what it finished |
 | `tug status [id]`, `tug logs <id>` | Follow a migration and read its logs from the server |
 
 Every command, flag and check: [CLI reference](docs/reference/cli.md).

@@ -23,6 +23,11 @@ type Runner struct {
 	secrets Secrets
 	mu      sync.Mutex
 	state   State
+
+	// Resume continues a failed or interrupted migration in the same run
+	// folder (F12); prev is the state the previous attempt left.
+	Resume bool
+	prev   *State
 }
 
 // Run executes the job and returns when it has finished or failed. The state
@@ -31,8 +36,23 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := ReadJSON(filepath.Join(r.Dir, JobFile), &r.job); err != nil {
 		return fmt.Errorf("read job: %w", err)
 	}
+	attempt := 1
+	if r.Resume {
+		var prev State
+		if err := ReadJSON(filepath.Join(r.Dir, StateFile), &prev); err != nil {
+			return fmt.Errorf("read the previous attempt's state: %w", err)
+		}
+		if prev.Status == StatusCompleted {
+			return errors.New("this migration already completed; there is nothing to resume")
+		}
+		r.prev = &prev
+		attempt = max(prev.Attempt, 1) + 1
+	}
 	host, _ := os.Hostname()
-	r.state = State{ID: r.job.ID, Status: StatusRunning, PID: os.Getpid(), Host: host, StartedAt: time.Now().UTC()}
+	r.state = State{ID: r.job.ID, Status: StatusRunning, PID: os.Getpid(), Host: host, StartedAt: time.Now().UTC(), Attempt: attempt}
+	if r.prev != nil {
+		r.state.PreviousError = r.prev.Error
+	}
 	for _, s := range Stages {
 		r.state.Stages = append(r.state.Stages, StageState{Name: s, Status: "pending"})
 	}
@@ -123,8 +143,10 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 	}
 
 	// Free space for the staged dump (F9). The source size is an upper bound:
-	// the dump is compressed, but blobs and random data barely compress.
-	if free, ok := freeSpace(r.Dir); ok {
+	// the dump is compressed, but blobs and random data barely compress. A
+	// resumed run reusing its dump needs no more.
+	_, reuse := r.reusableDump()
+	if free, ok := freeSpace(r.Dir); ok && !reuse {
 		need := r.job.SourceBytes
 		switch {
 		case free < need/4:
@@ -149,19 +171,27 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 
 func (r *Runner) extract(ctx context.Context) (string, error) {
 	dump := filepath.Join(r.Dir, DumpDir)
-	if err := os.RemoveAll(dump); err != nil {
-		return "", err
-	}
-	logPath := filepath.Join(r.Dir, "extract.log")
-
-	stop := r.watchSize(dump)
-	code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath)
-	stop()
-	if err != nil {
-		return "", err
-	}
-	if err := CheckToolOutput(code, logPath); err != nil {
-		return "", fmt.Errorf("%w (see extract.log)", err)
+	reused, reuse := r.reusableDump()
+	if !reuse {
+		for _, p := range []string{dump, filepath.Join(r.Dir, DumpCompleteFile), filepath.Join(r.Dir, SchemaAdjustedFile)} {
+			if err := os.RemoveAll(p); err != nil {
+				return "", err
+			}
+		}
+		logPath := filepath.Join(r.Dir, "extract.log")
+		stop := r.watchSize(dump)
+		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath)
+		stop()
+		if err != nil {
+			return "", err
+		}
+		if err := CheckToolOutput(code, logPath); err != nil {
+			return "", fmt.Errorf("%w (see extract.log)", err)
+		}
+	} else {
+		r.mu.Lock()
+		r.state.StagingBytes = dirSize(dump)
+		r.mu.Unlock()
 	}
 	if err := CheckDump(&r.job, dump); err != nil {
 		return "", err
@@ -175,10 +205,25 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if err := CompareDumpRows(dumped, source); err != nil {
+		if reuse {
+			// Discard it, so the next attempt copies the source afresh.
+			os.Remove(filepath.Join(r.Dir, DumpCompleteFile))
+			return "", fmt.Errorf("%w. The source changed since attempt %d copied it (%s), so that copy was discarded and nothing was written to the destination. If the change was intended, resume again: the source is copied afresh, and destination tables already identical to it are still kept",
+				err, reused.Attempt, reused.TakenAt.Format(time.RFC3339))
+		}
 		if r.job.LockMode == LockNone {
 			err = fmt.Errorf("%w. Without locks this also happens when the application writes during the copy: stop writes and run the migration again", err)
 		}
 		return "", err
+	}
+	var rows int64
+	for _, n := range dumped {
+		rows += n
+	}
+	if !reuse {
+		if err := WriteJSON(filepath.Join(r.Dir, DumpCompleteFile), DumpComplete{Attempt: r.state.Attempt, TakenAt: time.Now().UTC(), Rows: rows}); err != nil {
+			return "", err
+		}
 	}
 	// The exact packet check (F7): fail here, before anything is written to
 	// the destination, rather than halfway through the restore.
@@ -192,9 +237,8 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 				human(stmt), human(packet), packetFor(stmt))
 		}
 	}
-	var rows int64
-	for _, n := range dumped {
-		rows += n
+	if reuse {
+		return fmt.Sprintf("dump from attempt %d reused (%s, %d rows), still matches source counts", reused.Attempt, human(dirSize(dump)), rows), nil
 	}
 	return fmt.Sprintf("%s staged, %d rows, matches source counts", human(dirSize(dump)), rows), nil
 }
@@ -202,6 +246,13 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 func (r *Runner) restore(ctx context.Context) (string, error) {
 	var notes []string
 	adjusted := false
+	// A previous attempt may have adjusted the schema files already; their
+	// changes are recorded so this attempt reports them and still knows the
+	// files differ from what MyDumper wrote.
+	if b, err := os.ReadFile(filepath.Join(r.Dir, SchemaAdjustedFile)); err == nil && len(b) > 0 {
+		adjusted = true
+		notes = append(notes, "schema adjusted: "+string(b))
+	}
 	mariadb := r.job.SourceFlavor == "mysql" && r.job.DestinationFlavor == "mariadb"
 	if mariadb || len(r.job.CollationMap) > 0 {
 		supported, err := DestinationCollations(ctx, &r.job, r.secrets)
@@ -216,12 +267,26 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 			adjusted = true
 			r.Log.Info("schema adjusted", "changes", s)
 			notes = append(notes, "schema adjusted: "+s)
+			if err := os.WriteFile(filepath.Join(r.Dir, SchemaAdjustedFile), []byte(s), 0o600); err != nil {
+				return "", err
+			}
 		}
 	}
-	logPath := filepath.Join(r.Dir, "restore.log")
-	code, err := r.tool(ctx, "myloader", MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir), adjusted), logPath)
-	if err != nil {
+	if restoreBegan(r.prev) {
+		return r.resumeRestore(ctx, notes)
+	}
+	if err := r.runMyLoader(ctx, MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir), adjusted)); err != nil {
 		return "", err
+	}
+	return r.finishRestore(ctx, notes)
+}
+
+// runMyLoader runs MyLoader and explains a failure.
+func (r *Runner) runMyLoader(ctx context.Context, args []string) error {
+	logPath := filepath.Join(r.Dir, "restore.log")
+	code, err := r.tool(ctx, "myloader", args, logPath)
+	if err != nil {
+		return err
 	}
 	// MyLoader must exit 0: unlike MyDumper it has no known harmless non-zero exit.
 	failure := CheckToolOutput(code, logPath)
@@ -231,10 +296,16 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 	if failure != nil {
 		if line, _ := firstMatch(logPath, "Duplicate entry"); line != "" && len(r.job.CollationMap) > 0 {
 			line = line[strings.Index(line, "Duplicate entry"):]
-			return "", fmt.Errorf("a unique index treats two values as equal under the converted collation that the source kept apart (--convert-collations, F28): %s. Change one of the values on the source, or migrate into a server that has the original collation (see restore.log)", strings.TrimSpace(line))
+			return fmt.Errorf("a unique index treats two values as equal under the converted collation that the source kept apart (--convert-collations, F28): %s. Change one of the values on the source, or migrate into a server that has the original collation (see restore.log)", strings.TrimSpace(line))
 		}
-		return "", explainRestoreFailure(failure, logPath)
+		return explainRestoreFailure(failure, logPath)
 	}
+	return nil
+}
+
+// finishRestore gives triggers, routines and events back their source
+// sql_mode (F27) and joins the stage's notes.
+func (r *Runner) finishRestore(ctx context.Context, notes []string) (string, error) {
 	n, err := RestoreObjectModes(ctx, &r.job, r.secrets)
 	if err != nil {
 		return "", err

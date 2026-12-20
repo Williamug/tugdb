@@ -190,6 +190,31 @@ SQL
   done
 }
 
+# crash-runner simulates the server going down in the middle of a restore
+# (F12): it waits until the newest migration on the VPS is restoring, lets it
+# work for a moment (default 0.3 s), then kills the runner and MyLoader at
+# once with kill -9, as a power cut or an out-of-memory kill would.
+crash-runner() {
+  local after="${1:-0.3}"
+  say "Waiting for the newest migration to start its restore, then crashing it after ${after}s"
+  "${SSH[@]}" "bash -s -- $after" <<'REMOTE'
+set -u
+after="$1"
+d=$(ls -td ~/.tugdb/runs/*/ | head -1); d=${d%/}
+started=""
+for _ in $(seq 1 1200); do
+  if tr -d ' \n' < "$d/state.json" 2>/dev/null | grep -q '"name":"restore","status":"running"'; then started=1; break; fi
+  sleep 0.05
+done
+if [ -z "$started" ]; then echo "$(basename "$d") did not reach its restore within a minute; nothing killed"; exit 1; fi
+sleep "$after"
+pid=$(tr -d ' \n' < "$d/state.json" | grep -o '"pid":[0-9]*' | head -1 | cut -d: -f2)
+kill -9 "$pid" 2>/dev/null && echo "runner (pid $pid) killed"
+pkill -9 -f -- "--directory $d/dump" && echo "myloader killed"
+echo "$(basename "$d") interrupted in the middle of its restore"
+REMOTE
+}
+
 # fix-packet does what TugDB asks the VPS admin to do for F7: raise the MySQL
 # 8.4 destination's max_allowed_packet (the lab sets it to 4 MB on purpose).
 fix-packet() {

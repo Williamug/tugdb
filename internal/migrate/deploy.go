@@ -134,6 +134,49 @@ func (s *Server) Start(ctx context.Context, bin string, job *runner.Job, sec run
 	return strconv.Atoi(strings.TrimSpace(out))
 }
 
+// Leftovers lists MyDumper or MyLoader processes still working in a
+// migration's run folder: after the runner itself was killed, they can carry
+// on alone, and a resumed attempt must not run alongside them.
+func (s *Server) Leftovers(ctx context.Context, id string) ([]string, error) {
+	dir := runner.RunDir(id)
+	// ps lists every process; awk keeps the dump tools whose arguments name
+	// this run folder ($HOME is expanded by the remote shell). MyLoader renames
+	// its process (myloader_loader), hence the prefix match.
+	cmd := fmt.Sprintf(`d=%s; ps -eo pid=,comm=,args= | awk -v d="$d" '$2 ~ /^(mydumper|myloader)/ && index($0, d) {print $1" "$2}'`, remote.Quote(dir))
+	out, err := s.Host.Run(ctx, cmd, nil)
+	if err != nil {
+		return nil, err
+	}
+	var procs []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			procs = append(procs, l)
+		}
+	}
+	return procs, nil
+}
+
+// Resume writes fresh secrets (the runner deletes them once read) and starts
+// the runner again in the migration's run folder, which keeps the job, the
+// staged dump and the previous attempt's state (F12).
+func (s *Server) Resume(ctx context.Context, bin, id string, sec runner.Secrets) (pid int, err error) {
+	dir := runner.RunDir(id)
+	b, err := json.Marshal(sec)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.Host.WriteFile(ctx, dir+"/"+runner.SecretsFile, bytes.NewReader(b), "600"); err != nil {
+		return 0, fmt.Errorf("write %s: %w", runner.SecretsFile, err)
+	}
+	cmd := fmt.Sprintf("cd %s || exit 1; setsid nohup %s runner run --resume --dir %s >> %s 2>&1 < /dev/null & echo $!",
+		remote.Quote(dir), remote.Quote(bin), remote.Quote(dir), runner.LogFile)
+	out, err := s.Host.Run(ctx, cmd, nil)
+	if err != nil {
+		return 0, fmt.Errorf("start runner: %w", err)
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
+}
+
 // ErrNoState means the runner has not written its state yet.
 var ErrNoState = errors.New("runner has not reported yet")
 

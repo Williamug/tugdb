@@ -92,3 +92,23 @@ func TestNormalizeSQLMode(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexDiff(t *testing.T) {
+	src := map[string]string{"PRIMARY": "unique (id)", "name": "unique (name)", "idx_c": "(customer_id, created(10))"}
+	if d := indexDiff(src, src); d != "" {
+		t.Errorf("same indexes reported: %s", d)
+	}
+	dst := map[string]string{"PRIMARY": "unique (id)", "name": "(name)", "idx_x": "(x)"}
+	d := indexDiff(src, dst)
+	for _, want := range []string{"indexes missing on the destination: idx_c", "extra indexes on the destination: idx_x", "name is (name), on the source unique (name)"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("indexDiff lacks %q: %s", want, d)
+		}
+	}
+	if (TableCheck{Name: "t", Destination: true, Indexes: d}).Problem() == "" {
+		t.Error("an index difference is not a problem")
+	}
+	if p := (TableCheck{Name: "orders", Destination: true, ForeignKeys: "foreign keys missing on the destination: fk"}).Problem(); !strings.Contains(p, "fk") {
+		t.Errorf("a missing foreign key is not a problem: %q", p)
+	}
+}

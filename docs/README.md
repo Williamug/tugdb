@@ -49,5 +49,5 @@ Decision records override the original spec where they differ.
 | 0 | Research spikes (SP-01 … SP-10) | SP-08 first pass done |
 | 1 | CLI foundation: connections, inspect, plan | ✅ Done |
 | 2 | Logical migration through the runner | ✅ Done |
-| 3 | Resume, checksum verification, reports | In progress: checksum verification ✅ |
+| 3 | Resume, checksum verification, reports | In progress: checksum verification ✅, resume ✅ |
 | 4+ | Performance, live migration, dashboard, PostgreSQL | Only if users ask (ADR 0002) |

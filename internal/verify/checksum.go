@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -89,6 +90,56 @@ type sum struct {
 const rangeBuckets = 64
 
 func compareTable(ctx context.Context, src, dst Side, table string, onDest bool, level string) (TableCheck, error) {
+	tc, err := compareContent(ctx, src, dst, table, onDest, level)
+	if err != nil || !onDest {
+		return tc, err
+	}
+	si, err := indexes(ctx, src.DB, src.Database, table)
+	if err != nil {
+		return tc, err
+	}
+	di, err := indexes(ctx, dst.DB, dst.Database, table)
+	if err != nil {
+		return tc, err
+	}
+	tc.Indexes = indexDiff(si, di)
+	sf, err := foreignKeys(ctx, src.DB, src.Database, table)
+	if err != nil {
+		return tc, err
+	}
+	df, err := foreignKeys(ctx, dst.DB, dst.Database, table)
+	if err != nil {
+		return tc, err
+	}
+	tc.ForeignKeys = namedDiff("foreign key", "foreign keys", sf, df)
+	if tc.Indexes != "" || tc.ForeignKeys != "" {
+		tc.Match = false
+	}
+	return tc, nil
+}
+
+// foreignKeys describes the foreign keys of a table by name: the table they
+// reference.
+func foreignKeys(ctx context.Context, db *sql.DB, schema, table string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT CONSTRAINT_NAME, REFERENCED_TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
+		WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ?`, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, ref string
+		if err := rows.Scan(&name, &ref); err != nil {
+			return nil, err
+		}
+		out[name] = "→ " + ref
+	}
+	return out, rows.Err()
+}
+
+func compareContent(ctx context.Context, src, dst Side, table string, onDest bool, level string) (TableCheck, error) {
 	tc := TableCheck{Name: table, Destination: onDest}
 	sc, err := session(ctx, src.DB)
 	if err != nil {
@@ -302,6 +353,78 @@ func columns(ctx context.Context, c *sql.Conn, db, table string) ([]column, erro
 		out = append(out, col)
 	}
 	return out, rows.Err()
+}
+
+// indexes describes each index of a table: unique or not, and its columns in
+// order, with prefix lengths. An expression index (MySQL 8) shows as
+// "(expression)" for that part.
+func indexes(ctx context.Context, db *sql.DB, schema, table string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT INDEX_NAME, NON_UNIQUE, COALESCE(COLUMN_NAME, '(expression)'), COALESCE(SUB_PART, 0)
+		FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX`, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, col string
+		var nonUnique, sub int
+		if err := rows.Scan(&name, &nonUnique, &col, &sub); err != nil {
+			return nil, err
+		}
+		if sub > 0 {
+			col = fmt.Sprintf("%s(%d)", col, sub)
+		}
+		if _, ok := out[name]; !ok {
+			kind := "unique "
+			if nonUnique != 0 {
+				kind = ""
+			}
+			out[name] = kind + "(" + col
+		} else {
+			out[name] += ", " + col
+		}
+	}
+	for k := range out {
+		out[k] += ")"
+	}
+	return out, rows.Err()
+}
+
+// indexDiff reports indexes missing, extra or defined differently on the
+// destination.
+func indexDiff(src, dst map[string]string) string { return namedDiff("index", "indexes", src, dst) }
+
+// namedDiff compares named definitions (indexes, foreign keys) of a table.
+func namedDiff(one, many string, src, dst map[string]string) string {
+	var missing, extra, differ []string
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		d, ok := dst[name]
+		switch {
+		case !ok:
+			missing = append(missing, name)
+		case d != src[name]:
+			differ = append(differ, fmt.Sprintf("%s is %s, on the source %s", name, d, src[name]))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(dst)) {
+		if _, ok := src[name]; !ok {
+			extra = append(extra, name)
+		}
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, many+" missing on the destination: "+strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		parts = append(parts, "extra "+many+" on the destination: "+strings.Join(extra, ", "))
+	}
+	if len(differ) > 0 {
+		parts = append(parts, one+" "+strings.Join(differ, "; "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // columnDiff reports columns present on only one side.

@@ -389,6 +389,77 @@ tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes
 
 This step also uses an ordinary database user on the destination, `app_user`, rather than an administrator. Preparing it found F29: MyLoader tries to keep the restore out of the destination's binary log, which ordinary users may not do, and then reports a complete restore as failed. TugDB now writes the restore to the binary log like any other change.
 
+## 12. The server crashes mid-restore: resume
+
+Servers reboot, run out of memory and lose their network. Without TugDB you'd start over from zero; worse, a half-loaded table looks fine at a glance. Start from a clean destination and run the migration in the background:
+
+```bash
+make lab-reset
+tests/lab/scripts/lab.sh fix-routines
+tug migrate cpanel vps-mariadb --definers reown --yes --detach
+```
+
+Note the migration id it prints. Now pull the plug: this helper waits until the restore has started, then kills the runner and MyLoader at once (`kill -9`), as a power cut would:
+
+```bash
+tests/lab/scripts/lab.sh crash-runner
+```
+
+```
+runner (pid …) killed
+myloader killed
+mig-… interrupted in the middle of its restore
+```
+
+Ask TugDB what happened, with the id from before:
+
+```bash
+tug status <id>
+```
+
+```
+[3/5] restore   …
+Migration mig-… FAILED: the runner process stopped unexpectedly (server restart or killed)
+The destination may hold a partial copy.
+The staged dump (683.0 KiB) was kept on the server in $HOME/.tugdb/runs/mig-….
+Fix the cause, then continue from what was finished: tug resume mig-…
+```
+
+The restore is stuck at `…` because nobody is left to finish it, and TugDB noticed the process is gone. Resume:
+
+```bash
+tug resume <id> --yes
+```
+
+```
+Stopped in   restore: the runner process stopped unexpectedly …
+Dump         reused, once the source is confirmed to have the same rows
+Destination  tables identical to the source (rows, columns, indexes, foreign keys) are kept; the others are dropped and loaded again
+…
+[2/5] extract   ✓  0s  dump from attempt 1 reused (683.0 KiB, 9723 rows), still matches source counts
+[3/5] restore   ✓  …  resumed: 8 table(s) complete and kept, 2 reloaded (attachments, orders); …
+[4/5] verify    ✓  …  10 tables, 9723 rows, content identical (checksum), all objects present
+```
+
+Which tables get reloaded depends on the exact moment of the crash. Two things to notice:
+
+- **The source was not copied again.** The dump from the first attempt was reused, after checking the source still has the same row counts. Had someone written to the source in between, TugDB would have refused the old dump and said so, and the next `tug resume` would copy it afresh.
+- **"Every row arrived" isn't enough.** MyLoader adds a table's indexes after its rows, and foreign keys last. In the lab, `orders` often has all 5000 rows but not yet its foreign key when the crash hits. TugDB compares every table's rows, columns, indexes and foreign keys with the source, keeps only the identical ones, and drops and reloads the rest whole. It never trusts a half-written table.
+
+The independent checker agrees:
+
+```bash
+make lab-oracle
+```
+
+```
+foreign keys  identical (1)
+indexes       identical (10)
+ORACLE: IDENTICAL
+```
+
+`tug resume` refuses a migration that completed or is still running, and refuses while a MyDumper or MyLoader from the crashed attempt is still working on the server.
+
 ## Start over or stop
 
 | Command | Does |
@@ -402,7 +473,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion, step 12 with resume). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -439,3 +510,10 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes` | `restore ✗`, `a unique index treats two values as equal …: Duplicate entry 'hizb' for key 'name'` |
 | 11 | `! tests/lab/scripts/lab.sh sql src-mysql "DELETE FROM app8.tags WHERE id IN (8, 9)"` | The pair removed |
 | 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes` | `completed` |
+| 12 | `! make lab-reset` | Lab back at the start |
+| 12 | `! tests/lab/scripts/lab.sh fix-routines` | The "hosting provider" grants the permission |
+| 12 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes --detach` | `Migration mig-… started`, `Detached` |
+| 12 | `! tests/lab/scripts/lab.sh crash-runner` | `runner … killed`, `myloader killed`, `interrupted in the middle of its restore` |
+| 12 | `! tests/lab/scripts/lab.sh tug status <id>` | `restore …`, `the runner process stopped unexpectedly`, `tug resume <id>` |
+| 12 | `! tests/lab/scripts/lab.sh tug resume <id> --yes` | `dump from attempt 1 reused`, `resumed: N table(s) complete and kept, M reloaded (…)`, `content identical`, `completed` |
+| 12 | `! make lab-oracle` | `foreign keys identical`, `indexes identical (10)`, `ORACLE: IDENTICAL` |

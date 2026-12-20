@@ -174,6 +174,33 @@ Snapshot consistency is decided from the source privileges: with RELOAD, a consi
 
 Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
 
+When a migration fails, the message ends with `tug resume <id>`.
+
+---
+
+## `tug resume <migration-id>`
+
+Starts a failed or interrupted migration again on its server, keeping what the previous attempt finished (F12):
+
+- **Dump:** reused if the previous attempt finished and checked it, after confirming the source still has the same row counts. If the source changed, that dump is discarded and nothing is written; the next `tug resume` copies the source afresh.
+- **Destination:** each table is kept only if it is identical to the source: every row (checksum), its columns, indexes and foreign keys. Every other table, and every view, is dropped and loaded again whole; triggers, routines and events are recreated, then given back their source `sql_mode`. A half-loaded table is never trusted.
+- **Then** verification runs as at the end of every migration.
+
+It shows where the previous attempt stopped and asks before starting. Refused when the migration completed or is still running, and while a MyDumper or MyLoader of the previous attempt is still working on the server (it names their pids). Fix the cause first: the failed attempt's message says what it was.
+
+| Flag | Description |
+|---|---|
+| `-y`, `--yes` | Don't ask for confirmation. |
+| `--detach` | Resume and return without following progress. |
+
+```
+[2/5] extract   ✓  0s  dump from attempt 1 reused (683.0 KiB, 9723 rows), still matches source counts
+[3/5] restore   ✓  500ms  resumed: 8 table(s) complete and kept, 2 reloaded (attachments, orders); …
+[4/5] verify    ✓  200ms  10 tables, 9723 rows, content identical (checksum), all objects present
+```
+
+Exit codes as for `tug migrate`.
+
 ---
 
 ## `tug verify <source> <destination>`
@@ -182,7 +209,7 @@ Checks that the destination database matches the source, row by row. Both are on
 
 | Flag | Default | Description |
 |---|---|---|
-| `--level checksum\|quick` | `checksum` | `quick` skips the content and compares row counts and objects. |
+| `--level checksum\|quick` | `checksum` | `quick` skips the content and compares row counts and objects. Both levels compare each table's columns, indexes and foreign keys. |
 | `--table <name>` | all | Compare only this table (repeatable). Objects are still compared. |
 | `--workers <n>` | `4` | Tables compared in parallel. |
 
