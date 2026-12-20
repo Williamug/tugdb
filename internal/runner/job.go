@@ -60,6 +60,8 @@ type Job struct {
 	Definers    string `json:"definers"`
 	Overwrite   bool   `json:"overwrite"`
 	KeepStaging bool   `json:"keep_staging"`
+	// VerifyLevel is verify.Checksum (default when empty) or verify.Quick.
+	VerifyLevel string `json:"verify_level,omitempty"`
 	// DumpSQLMode, when not nil, is the sql_mode MyDumper's session uses
 	// instead of the source's (possibly empty), so the dump does not carry
 	// values the destination rejects (F18). MyDumper writes its session
@@ -180,6 +182,11 @@ func (j *Job) Validate() error {
 	}
 	if j.DumpSQLMode != nil && !sqlModePattern.MatchString(*j.DumpSQLMode) {
 		errs = append(errs, fmt.Errorf("invalid dump sql_mode %q", *j.DumpSQLMode))
+	}
+	switch j.VerifyLevel {
+	case "", "checksum", "quick":
+	default:
+		errs = append(errs, fmt.Errorf("unknown verification level %q", j.VerifyLevel))
 	}
 	if j.Workers < 1 {
 		errs = append(errs, errors.New("workers must be at least 1"))

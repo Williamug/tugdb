@@ -1,8 +1,35 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F22) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F24) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: exact row-size check (`feat/exact-row-size`)
+## Unreleased: checksum verification (`feat/checksum-verify`)
+
+**Before:** verification compared object lists and exact row counts. A row whose content changed in transit, with the count unchanged, passed (F13, F14).
+
+**Now:**
+- **Every migration compares the content of every row** after the restore. Each server hashes its own rows and only the sums travel, so large tables are not copied anywhere. Order doesn't matter, so tables without a key work, and duplicate rows are counted, not cancelled out. `[4/5] verify` now says `content identical (checksum)`.
+- **Differences are narrowed down:** for a table with a single integer key, TugDB names the key ranges that differ (`content differs in id 1–16`).
+- **`tug verify <source> <destination>`:** the same check on its own, read-only, for any two databases (a copy made earlier, or some other way). `--table` limits it, `--level quick` skips content. Exit code 1 when they differ.
+- **`tug migrate --verify quick`** skips the content comparison for very large databases (counts and objects only, as before).
+- **Writes during a lock-free copy:** when verification fails on a migration that ran without locks, the message says that application writes alone explain differences.
+- **Routines the source user can't see** are reported as "can't be checked" instead of matching an empty list (new F23).
+- Verification lives in its own package (`internal/verify`), used by the runner and the new command.
+
+**How rows are rendered**, chosen by measuring MariaDB 10.6, MariaDB 11.4 and MySQL 8.4 side by side (SP-08 finding 20): numbers, dates and times as `CAST(… AS CHAR)`; text, binary, ENUM, SET and spatial values as `MD5` of their stored bytes (so a character-set change is caught, never converted away); MySQL `JSON` as MD5 of its text; NULL as `~`. The session time zone is UTC on both sides.
+
+**Found in the lab:**
+- `CAST(float AS DECIMAL(65,30))` gives different digits on MariaDB 10.6, 11.4 and MySQL 8.4, even between MariaDB versions; `CAST(float AS CHAR)` agrees (SP-08 finding 20).
+- PR #5's row measurement failed against a MySQL 8 source with binary data (`Error 3854: Cannot convert string … from binary to utf8mb4`): MySQL 8 converts `QUOTE()` of a BLOB to the connection character set. Fixed separately (`fix/rowsize-binary`) (SP-08 finding 21).
+- A MySQL 8 source user with RELOAD but not BACKUP_ADMIN can't be dumped: MyDumper's DDL lock is refused, and a MyISAM table then needs `--no-trx-tables` (new F24; SP-08 finding 22; the next fix).
+- The lab's MySQL migration user can't see routines at all (F23; SP-08 finding 23).
+
+**Verified in the lab:**
+- No false alarms: cPanel MariaDB 10.6 → MariaDB 11.4 and → MySQL 8.4, migrated and checked by the runner, all 10 tables `identical`, oracle IDENTICAL. MySQL 8.0 (real `JSON` columns) → MariaDB 11.4 (`LONGTEXT`): all 10 tables identical.
+- 13 deliberate corruptions of the destination, one at a time; **TugDB and the oracle both caught every one**: one extra character; a trailing space (equal under `PAD SPACE` collations); NULL → empty string; a double's 7th significant digit; the last digit of a `DECIMAL(65,30)`; a TIMESTAMP moved one second; one bit flipped in a 6 MB blob; two rows swapping a value (column totals unchanged); a row in a keyless table replaced by a duplicate of another (count unchanged); a date set to NULL; one BIT flipped; one JSON value; a deleted row.
+- A source row changed after the dump, during a lock-free migration: the runner failed verification with `content differs in id 1–16` and the no-locks explanation.
+- `--verify quick`, `--verify bogus` (refused before deploying), `tug verify --table`, `--level quick`, an unknown table. Unit tests for grant parsing, rendering, ordering and messages.
+
+## Exact row-size check (PR #5)
 
 **Before:** `plan` judged `max_allowed_packet` from server settings alone: "may hold rows that will not fit". The migration then failed halfway through the restore, leaving a partial copy.
 

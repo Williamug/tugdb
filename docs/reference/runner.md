@@ -42,9 +42,32 @@ The runner is started with `setsid nohup … &`, so it survives the SSH session 
 | preflight | MyDumper/MyLoader present and ≥ 1.0; both databases reachable **from the server**; free disk | Tools missing or too old; a database unreachable; free space under 25% of the source size (warns under 100%) |
 | extract | MyDumper: data chunked by file size, zstd, triggers + routines + events. Into MySQL 8, its session `sql_mode` leaves out values MySQL 8 removed, so the dump never carries them (F18). | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source**; the dump's largest statement (`max-statement-size`) is bigger than the destination's `max_allowed_packet`, in which case nothing has been written to the destination yet |
 | restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown` | A `CRITICAL` line or any non-zero exit. Known causes (too-large rows, rejected `sql_mode`, missing owners) are explained in plain words. |
-| verify | Quick verification: lists of tables, views, triggers, procedures, functions, events, foreign keys; exact `COUNT(*)` per table; every DEFINER exists on the destination | Any difference |
+| verify | Lists of tables, views, triggers, procedures, functions, events, foreign keys; every DEFINER exists on the destination; per table, the row count and a **checksum of every row** (see below). With `--verify quick`, exact `COUNT(*)` instead of checksums. Tables are compared in parallel (`--workers`). | Any difference; or routines the source user can't see (F23) |
 | cleanup | Delete `dump/` | — |
 
 Exit codes alone are never trusted (F20). In the lab, a MyDumper stopped mid-run exited cleanly and wrote a metadata file, with 8% of the rows. The row-count comparison is what caught it.
 
-Quick verification doesn't compare content. Checksums come in Phase 3.
+## How the checksum works
+
+Each server hashes its own rows, so the data isn't copied again for checking. Only a count and two sums per table cross the network.
+
+1. **Each column is rendered the same way on MariaDB and MySQL** (measured in the lab across MariaDB 10.6, 11.4 and MySQL 8.4):
+
+   | Column type | Rendered as |
+   |---|---|
+   | integers, `DECIMAL`, `FLOAT`, `DOUBLE`, dates, times, `YEAR` | `CAST(c AS CHAR)` (not `DECIMAL`: `CAST(float AS DECIMAL)` differs between servers) |
+   | `BIT` | its number |
+   | MySQL `JSON` | `MD5` of its text (the same text a dump writes, and that MariaDB stores as `LONGTEXT`) |
+   | text, binary, `ENUM`, `SET`, spatial | `MD5` of the stored bytes. Never converted, so a character-set change shows as a difference (F14). |
+   | NULL | `~`, which no rendering above can produce |
+
+2. **A row's hash** is the `MD5` of its columns joined by `#`, in the source's column order.
+3. **A table's checksum** is the row count plus two sums of 60-bit slices of the row hashes. Sums don't depend on row order, so no sorting and no key is needed. Unlike XOR, a duplicated row isn't cancelled out.
+4. **The session time zone is UTC** on both sides, so `TIMESTAMP` values compare as stored (F15).
+5. **When a table differs** and has a single integer primary key, it is split into 64 key ranges, each checksummed on both sides. The result names up to five differing ranges (`id 1–16`).
+
+Columns that exist on only one side are reported as such, without a content comparison.
+
+The checksum can't tell *which* side is right, only that they differ. If the copy ran without locks (no RELOAD and MyISAM tables), writes by the application during the copy are the most likely cause, and the failure message says so.
+
+The lab checks this verifier against an independent one ([ADR 0004](../decisions/0004-testing-strategy.md)); they agreed on all 13 deliberate corruptions and on every clean copy.

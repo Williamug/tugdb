@@ -22,13 +22,15 @@ import (
 	"github.com/williamug/tugdb/internal/runner"
 	"github.com/williamug/tugdb/internal/secrets"
 	"github.com/williamug/tugdb/internal/state/sqlite"
+	"github.com/williamug/tugdb/internal/verify"
 )
 
 func newMigrateCmd(e *env) *cobra.Command {
 	var (
-		opts   migrate.Options
-		yes    bool
-		detach bool
+		opts        migrate.Options
+		yes         bool
+		detach      bool
+		verifyLevel string
 	)
 	cmd := &cobra.Command{
 		Use:   "migrate <source> <destination>",
@@ -51,6 +53,9 @@ asks before writing to the destination.`,
 			srcName, dstName := args[0], args[1]
 			if srcName == dstName {
 				return errors.New("source and destination are the same connection")
+			}
+			if verifyLevel != verify.Checksum && verifyLevel != verify.Quick {
+				return fmt.Errorf("--verify must be %s or %s, not %q", verify.Checksum, verify.Quick, verifyLevel)
 			}
 			srcConn, err := e.store.GetConnection(ctx, srcName)
 			if err != nil {
@@ -141,7 +146,7 @@ asks before writing to the destination.`,
 				ID: migrate.NewID(now), CreatedAt: now, Version: app.Version,
 				Source: place.Source, Destination: place.Destination,
 				Workers: workers, LockMode: lockMode, Definers: definers,
-				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging,
+				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging, VerifyLevel: verifyLevel,
 				SourceBytes: src.TotalBytes(),
 				DumpSQLMode: dumpSQLMode(src, dst),
 				HasRoutines: src.Procedures+src.Functions+src.Events > 0, HasTriggers: src.Triggers > 0, HasViews: src.Views > 0,
@@ -180,6 +185,7 @@ asks before writing to the destination.`,
 	f.IntVar(&opts.Workers, "workers", 0, "parallel workers (default: from the plan)")
 	f.BoolVar(&opts.KeepStaging, "keep-staging", false, "keep the staged dump on the server after a verified migration")
 	f.BoolVar(&detach, "detach", false, "start the migration and return without following it")
+	f.StringVar(&verifyLevel, "verify", verify.Checksum, "verification after the restore: checksum (every row's content) or quick (row counts only, for very large databases)")
 	return cmd
 }
 
@@ -285,26 +291,7 @@ func renderResult(w io.Writer, st *runner.State) {
 		fmt.Fprintf(w, "Warning: %s\n", warn)
 	}
 	if v := st.Verify; v != nil {
-		fmt.Fprintf(w, "Verification (%s): ", v.Level)
-		if v.Passed {
-			fmt.Fprintln(w, "passed")
-		} else {
-			fmt.Fprintln(w, "FAILED")
-		}
-		for _, o := range v.Objects {
-			if !o.Match {
-				fmt.Fprintf(w, "  %s differ: source %v, destination %v\n", o.Kind, o.Source, o.Destination)
-			}
-		}
-		for _, t := range v.Tables {
-			if !t.Match {
-				fmt.Fprintf(w, "  %s: %d rows on source, %d on destination\n", t.Name, t.SourceRows, t.DestRows)
-			}
-		}
-		if len(v.MissingDefiners) > 0 {
-			fmt.Fprintf(w, "  owners missing on destination: %s\n", strings.Join(v.MissingDefiners, ", "))
-		}
-		fmt.Fprintf(w, "  %s\n", v.Note)
+		renderVerify(w, v)
 	}
 	switch st.Status {
 	case runner.StatusCompleted:
@@ -320,6 +307,33 @@ func renderResult(w io.Writer, st *runner.State) {
 		}
 		fmt.Fprintf(w, "Logs: %s logs %s  (tool output: --tool extract|restore)\n", app.Binary, st.ID)
 	}
+}
+
+// renderVerify prints a verification result.
+func renderVerify(w io.Writer, v *verify.Result) {
+	fmt.Fprintf(w, "Verification (%s): ", v.Level)
+	if v.Passed {
+		fmt.Fprintln(w, "passed")
+	} else {
+		fmt.Fprintln(w, "FAILED")
+	}
+	for _, o := range v.Objects {
+		switch {
+		case o.Unverifiable != "":
+			fmt.Fprintf(w, "  %s: %s\n", o.Kind, o.Unverifiable)
+		case !o.Match:
+			fmt.Fprintf(w, "  %s differ: source %v, destination %v\n", o.Kind, o.Source, o.Destination)
+		}
+	}
+	for _, t := range v.Tables {
+		if !t.Match {
+			fmt.Fprintf(w, "  %s\n", t.Problem())
+		}
+	}
+	if len(v.MissingDefiners) > 0 {
+		fmt.Fprintf(w, "  owners missing on destination: %s\n", strings.Join(v.MissingDefiners, ", "))
+	}
+	fmt.Fprintf(w, "  %s\n", v.Note)
 }
 
 // confirm asks a yes/no question on the terminal; the default is no.

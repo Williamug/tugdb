@@ -9,39 +9,11 @@ import (
 
 	"github.com/williamug/tugdb/internal/connection"
 	"github.com/williamug/tugdb/internal/database/mysql"
+	"github.com/williamug/tugdb/internal/verify"
 )
 
-// Verify is the result of the quick verification run after a restore.
-//
-// It is deliberately called "quick": it proves every table has exactly the same
-// number of rows and every object exists and has a valid owner. It does not yet
-// prove the contents are identical; chunk checksums arrive in Phase 3 (F13).
-type Verify struct {
-	Level   string        `json:"level"` // "quick"
-	Passed  bool          `json:"passed"`
-	Tables  []TableCheck  `json:"tables"`
-	Objects []ObjectCheck `json:"objects"`
-	// MissingDefiners are owners of destination objects that do not exist there (F6).
-	MissingDefiners []string `json:"missing_definers,omitempty"`
-	Note            string   `json:"note"`
-}
-
-// TableCheck compares exact row counts.
-type TableCheck struct {
-	Name        string `json:"name"`
-	SourceRows  int64  `json:"source_rows"`
-	DestRows    int64  `json:"destination_rows"`
-	Match       bool   `json:"match"`
-	Destination bool   `json:"present_on_destination"`
-}
-
-// ObjectCheck compares the names of one kind of object.
-type ObjectCheck struct {
-	Kind        string   `json:"kind"`
-	Source      []string `json:"source"`
-	Destination []string `json:"destination"`
-	Match       bool     `json:"match"`
-}
+// Verify is the verification result recorded in the state file.
+type Verify = verify.Result
 
 func endpointConn(name string, e Endpoint) *connection.Connection {
 	c := &connection.Connection{Name: name, Host: e.Host, Port: e.Port, Database: e.Database, Username: e.User,
@@ -49,8 +21,9 @@ func endpointConn(name string, e Endpoint) *connection.Connection {
 	return c
 }
 
-// QuickVerify compares source and destination after a restore.
-func QuickVerify(ctx context.Context, j *Job, sec Secrets) (*Verify, error) {
+// RunVerify compares the destination with the source after a restore, at
+// the job's verification level (checksum unless --verify quick).
+func RunVerify(ctx context.Context, j *Job, sec Secrets) (*Verify, error) {
 	src, err := mysql.Open(ctx, endpointConn("source", j.Source), mysql.Secrets{Password: sec.SourcePassword})
 	if err != nil {
 		return nil, fmt.Errorf("connect to source: %w", err)
@@ -61,71 +34,10 @@ func QuickVerify(ctx context.Context, j *Job, sec Secrets) (*Verify, error) {
 		return nil, fmt.Errorf("connect to destination: %w", err)
 	}
 	defer dst.Close()
-
-	v := &Verify{Level: "quick", Passed: true,
-		Note: "Exact row counts and object lists. Content checksums arrive in a later release."}
-
-	objects := []struct{ kind, query string }{
-		{"tables", "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED')"},
-		{"views", "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?"},
-		{"triggers", "SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?"},
-		{"procedures", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'PROCEDURE'"},
-		{"functions", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'"},
-		{"events", "SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?"},
-		{"foreign keys", "SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ?"},
-	}
-	var srcTables, dstTables []string
-	for _, o := range objects {
-		a, err := list(ctx, src, o.query, j.Source.Database)
-		if err != nil {
-			return nil, fmt.Errorf("list source %s: %w", o.kind, err)
-		}
-		b, err := list(ctx, dst, o.query, j.Destination.Database)
-		if err != nil {
-			return nil, fmt.Errorf("list destination %s: %w", o.kind, err)
-		}
-		oc := ObjectCheck{Kind: o.kind, Source: a, Destination: b, Match: slices.Equal(a, b)}
-		v.Objects = append(v.Objects, oc)
-		v.Passed = v.Passed && oc.Match
-		if o.kind == "tables" {
-			srcTables, dstTables = a, b
-		}
-	}
-
-	for _, t := range srcTables {
-		tc := TableCheck{Name: t, Destination: slices.Contains(dstTables, t)}
-		if tc.SourceRows, err = count(ctx, src, j.Source.Database, t); err != nil {
-			return nil, err
-		}
-		if tc.Destination {
-			if tc.DestRows, err = count(ctx, dst, j.Destination.Database, t); err != nil {
-				return nil, err
-			}
-		}
-		tc.Match = tc.Destination && tc.SourceRows == tc.DestRows
-		v.Tables = append(v.Tables, tc)
-		v.Passed = v.Passed && tc.Match
-	}
-
-	// Objects whose owner does not exist fail at runtime even though the data is identical (F6).
-	definers, err := list(ctx, dst, `
-		SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`,
-		j.Destination.Database, j.Destination.Database, j.Destination.Database, j.Destination.Database)
-	if err != nil {
-		return nil, err
-	}
-	if accounts, err := list(ctx, dst, "SELECT CONCAT(User, '@', Host) FROM mysql.user"); err == nil {
-		for _, d := range definers {
-			if !slices.Contains(accounts, d) {
-				v.MissingDefiners = append(v.MissingDefiners, d)
-			}
-		}
-		v.Passed = v.Passed && len(v.MissingDefiners) == 0
-	}
-	return v, nil
+	return verify.Compare(ctx,
+		verify.Side{DB: src.DB, Database: j.Source.Database},
+		verify.Side{DB: dst.DB, Database: j.Destination.Database},
+		verify.Options{Level: j.VerifyLevel, Workers: j.Workers})
 }
 
 // SourceCounts returns exact row counts for every table on the source.

@@ -37,9 +37,9 @@ So TugDB's value is **preventing failed or silently wrong migrations**. Every fe
 | F10 | Source not reachable *from the destination* (cPanel Remote MySQL allowlist) | Fails right away, cause unclear | The runner tests connectivity from the server before anything runs | runner | ✅ preflight, with the cPanel Remote MySQL hint |
 | F11 | SSH session drops (laptop sleeps, Wi-Fi changes) | Whole migration dies | Runner carries on without the laptop; `tug status` reattaches | runner | ✅ tested in the lab (Ctrl-C mid-run) |
 | F12 | Process killed or network interrupted mid-load | Start over from zero | Resume: finished tables are kept | state + runner | ⏳ Phase 3 |
-| F13 | Import "succeeds" but rows are missing or different | Exit 0, nobody knows | Row counts plus chunk checksums; a migration is never "successful" without them | verify | ⏳ Phase 3 |
-| F14 | Character-set damage (latin1 data declared as utf8, double encoding) | Garbled text found weeks later | Checksum mismatch flags it | verify | ⏳ Phase 3 |
-| F15 | Time zone differences shift TIMESTAMP values | Silent | Note in `plan`, checked by verification | planner + verify | ✅ note / ⏳ verify |
+| F13 | Import "succeeds" but rows are missing or different | Exit 0, nobody knows | Row counts plus chunk checksums; a migration is never "successful" without them | verify | ✅ checksum of every row on both servers, narrowed to key ranges; a migration completes only if it matches |
+| F14 | Character-set damage (latin1 data declared as utf8, double encoding) | Garbled text found weeks later | Checksum mismatch flags it | verify | ✅ text and binary are hashed as stored bytes, never converted (lab: a trailing space and a mojibake row are caught) |
+| F15 | Time zone differences shift TIMESTAMP values | Silent | Note in `plan`, checked by verification | planner + verify | ✅ note; checksums read TIMESTAMP in UTC on both sides, so a shifted value is caught |
 | F16 | Overloading a production source | Site slows down | Worker caps and throttling | runner | ⏳ Phase 3 |
 | F17 | Routines owned by another account are unreadable to the migration user | MyDumper writes `(null);`, MyLoader crashes, view left as a table, routines lost (lab, SP-08) | **Blocker** in `plan`, with the grant or account to use | planner | ✅ plan |
 | F18 | Source `sql_mode` has values MySQL 8 removed (e.g. `NO_AUTO_CREATE_USER` from MariaDB) | MyLoader fails and crashes (lab, SP-08) | Harmless removed values (`NO_AUTO_CREATE_USER`, `NO_*_OPTIONS`) are left out of the dump; compatibility modes (`ORACLE`, `MSSQL`, …) block in `plan` | planner + runner | ✅ MariaDB 10.6 → MySQL 8.4 verified IDENTICAL in the lab |
@@ -47,11 +47,13 @@ So TugDB's value is **preventing failed or silently wrong migrations**. Every fe
 | F20 | Dump tool exit codes are unreliable (exit 1 on warnings with a complete dump, 0 isn't proof either) | Script stops on a good dump, or trusts a bad one | Success judged from outputs plus verification, never exit codes alone | runner + verify | ✅ CRITICAL lines, dump metadata row counts vs source, quick verify (lab: a stopped MyDumper exited cleanly with 8% of the rows) |
 | F21 | No RELOAD privilege plus MyISAM tables: no consistent snapshot is possible | Inconsistent copy with no warning | Plain statement in `plan`; recommend offline cutover | planner | ✅ plan, `migrate` summary and result; lock mode chosen per source |
 | F22 | Integer primary keys with large gaps (hashed or Snowflake-style ids) | MyDumper's `--rows` splits by key range into tens of thousands of empty chunks; a 179 MB database ran for 10+ minutes and never finished (lab) | Chunk by file size (`--chunk-filesize`), not rows | runner | ✅ |
+| F23 | The migration user can't see stored routines (no EXECUTE, SHOW_ROUTINE or SHOW CREATE ROUTINE): `information_schema` simply lists none | Routines silently left behind; a verifier comparing lists sees "none = none" | Verification says it can't check them and fails; `plan` should warn before copying | verify + planner | ✅ verify / ⏳ plan |
+| F24 | MySQL 8 source user without BACKUP_ADMIN | MyDumper's DDL lock (`LOCK INSTANCE FOR BACKUP`) is refused and the dump stops; with a MyISAM table it also needs `--no-trx-tables` | Choose MyDumper's lock options from the source's privileges and engines | runner | ⏳ next fix (lab, 20 Dec 2026) |
 
 New failure modes found in testing or in user reports are added here first, then built.
 
 ## Consequences
 
 - "Done" for v1 means every row in this table has a test (see `tests/failures/`, to be created in Phase 3).
-- Marketing writes itself: "TugDB catches these 22 ways a migration goes wrong." (F17–F21 were found by the lab on its first day, F22 by the first runner test.)
+- Marketing writes itself: "TugDB catches these 24 ways a migration goes wrong." (F17–F21 were found by the lab on its first day, F22 by the first runner test, F23–F24 while testing checksums against a MySQL 8 source.)
 - Features that catch no failure on this list are out of scope until v1 ships.

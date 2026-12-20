@@ -233,7 +233,7 @@ func explainRestoreFailure(err error, logPath string) error {
 }
 
 func (r *Runner) verify(ctx context.Context) (string, error) {
-	v, err := QuickVerify(ctx, &r.job, r.secrets)
+	v, err := RunVerify(ctx, &r.job, r.secrets)
 	if err != nil {
 		return "", err
 	}
@@ -241,13 +241,20 @@ func (r *Runner) verify(ctx context.Context) (string, error) {
 	r.state.Verify = v
 	r.mu.Unlock()
 	if !v.Passed {
-		return "", errors.New(describeFailure(v))
+		msg := "verification failed: " + v.Describe()
+		if r.job.LockMode == LockNone {
+			msg += ". The copy ran without locks: if the application was writing during the migration, that alone explains differences; stop writes and run again"
+		}
+		return "", errors.New(msg)
 	}
 	var rows int64
 	for _, t := range v.Tables {
 		rows += t.DestRows
 	}
-	return fmt.Sprintf("%d tables, %d rows, all objects present (quick check)", len(v.Tables), rows), nil
+	if v.Level == "quick" {
+		return fmt.Sprintf("%d tables, %d rows, all objects present (quick: content not compared)", len(v.Tables), rows), nil
+	}
+	return fmt.Sprintf("%d tables, %d rows, content identical (checksum), all objects present", len(v.Tables), rows), nil
 }
 
 func (r *Runner) cleanup(context.Context) (string, error) {
@@ -369,26 +376,6 @@ func (r *Runner) removeDefaultsFiles() {
 	os.Remove(r.defaultsPath("destination"))
 }
 
-func describeFailure(v *Verify) string {
-	var parts []string
-	for _, o := range v.Objects {
-		if !o.Match {
-			parts = append(parts, fmt.Sprintf("%s differ (source %v, destination %v)", o.Kind, o.Source, o.Destination))
-		}
-	}
-	for _, t := range v.Tables {
-		if !t.Match {
-			parts = append(parts, fmt.Sprintf("table %s: %d rows on source, %d on destination", t.Name, t.SourceRows, t.DestRows))
-		}
-	}
-	if len(v.MissingDefiners) > 0 {
-		parts = append(parts, fmt.Sprintf("objects owned by missing account(s) %s will fail when used", strings.Join(v.MissingDefiners, ", ")))
-	}
-	return "verification failed: " + strings.Join(parts, "; ")
-}
-
-// packetFor is a comfortable max_allowed_packet for a statement of n bytes:
-// the next power-of-two MiB, at least 64 MiB.
 func packetFor(n int64) int64 {
 	s := int64(64 << 20)
 	for s < n {
