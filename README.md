@@ -4,7 +4,7 @@ Move MySQL and MariaDB databases between servers safely. TugDB tells you before 
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> **Status: v1 in progress, not released yet.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Build it from source (below).
+> **Status: v1 complete; the first release, v1.0.0, is being prepared.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Until v1.0.0 is published, build it from source ([Getting started](docs/guides/getting-started.md#1-install)).
 
 ## Why TugDB exists
 
@@ -98,24 +98,27 @@ Each route below has been migrated end to end in the lab, and both TugDB and an 
 ## Quick start
 
 Requirements:
-- **On your computer:** Go 1.27+ to build `tug`, on macOS or Linux.
+- **On your computer:** macOS or Linux (on Windows, WSL).
 - **On the server that runs the migration** (normally the destination):
   - SSH access with a key;
   - [MyDumper/MyLoader 1.0+](https://github.com/mydumper/mydumper/releases);
   - network access to both databases.
 
 ```bash
-make build      # produces bin/tug
+# Install (checks the download against the release's checksums; no sudo)
+curl -fsSL https://raw.githubusercontent.com/Williamug/tugdb/main/scripts/install.sh | sh
 
 # Register the two databases. Passwords are asked for and kept in the OS credential store.
-./bin/tug connection add old --host old-host.example.com --database shop --user migrator
-./bin/tug connection add new --host 127.0.0.1 --database shop --user root \
+tug connection add old --host old-host.example.com --database shop --user migrator
+tug connection add new --host 127.0.0.1 --database shop --user root \
     --ssh-host vps.example.com --ssh-user deploy --ssh-key ~/.ssh/id_ed25519
 
-./bin/tug plan old new       # what would go wrong, and what to do about it
-./bin/tug migrate old new    # copy, then verify every row
-./bin/tug verify old new     # compare again at any time (reads only)
+tug plan old new       # what would go wrong, and what to do about it
+tug migrate old new    # copy, then verify every row
+tug verify old new     # compare again at any time (reads only)
 ```
+
+Other ways to install, including from source: [Getting started](docs/guides/getting-started.md#1-install).
 
 To try it without real servers, **[Try TugDB yourself](docs/guides/try-it.md)** walks you through moving a pretend cPanel database to a pretend VPS, all in Docker on your laptop, in about 15 minutes.
 

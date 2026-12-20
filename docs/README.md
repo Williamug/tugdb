@@ -2,7 +2,7 @@
 
 TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB databases between servers. It inspects both sides, says up front what will go wrong, and later migrates and verifies the result.
 
-**Status:** Phase 1 (connections, `inspect`, `plan`). TugDB does not move data yet.
+**Status:** v1 complete: planning, migration through a runner on the server, row-by-row verification, resume and throttling, for MySQL and MariaDB.
 
 ## Start here
 
@@ -21,6 +21,7 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 |---|---|
 | Make a change and open a pull request | [Contributing](../CONTRIBUTING.md) |
 | Run and extend the test lab | [Test lab guide](guides/test-lab.md) |
+| Build and publish a release | [Releasing](guides/releasing.md) |
 | See what has been built so far, step by step | [Changelog](../CHANGELOG.md) |
 | Understand why things are the way they are | [Decision records](#decisions) |
 | Read the original product spec | [Product spec](dbshift.md) (written under the earlier name DBShift) |
@@ -49,5 +50,5 @@ Decision records override the original spec where they differ.
 | 0 | Research spikes (SP-01 … SP-10) | SP-08 first pass done |
 | 1 | CLI foundation: connections, inspect, plan | ✅ Done |
 | 2 | Logical migration through the runner | ✅ Done |
-| 3 | Resume, checksum verification, throttling, reports | In progress: checksum verification ✅, resume ✅, throttling ✅ |
+| 3 | Resume, checksum verification, throttling | ✅ Done (v1.0.0) |
 | 4+ | Performance, live migration, dashboard, PostgreSQL | Only if users ask (ADR 0002) |

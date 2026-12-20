@@ -12,8 +12,9 @@ Databases are addressed as the server sees them: the `--host` of an SSH-tunnelle
 
 ## Deployment
 
-- `uname -s -m` picks the binary: `tug-linux-amd64` or `tug-linux-arm64`, found next to your `tug`.
+- `uname -s -m` picks the binary: `tug-linux-amd64` or `tug-linux-arm64`, found next to your `tug` (following a symlink to where `tug` is really installed). On a Linux computer of the server's architecture, `tug` itself is the runner.
 - It's uploaded to `~/.tugdb/bin/tug-<sha256 prefix>` and checked with `sha256sum`. An identical binary is reused; a different build gets a new name.
+- The runner on the server must print the same `tug version` line (version and commit) as your `tug`, or the migration is refused before it starts: a `tug-linux-*` file left over from another version would otherwise run an older migration engine.
 - `~/.tugdb` and everything below it is mode `0700`.
 
 ## Run folder
