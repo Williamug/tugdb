@@ -44,6 +44,21 @@ func AtLeast(v, min [3]int) bool {
 // DefaultsFile renders a MySQL option file for one tool. Credentials go here,
 // never on a command line, where they would show in `ps` (spec §23).
 // sqlMode, when not nil, becomes the tool's session sql_mode.
+//
+// DataSQLMode is the sql_mode MyDumper dumps under. MyDumper writes its
+// session sql_mode into every dump file and MyLoader restores under it
+// (SP-08 #14-16), so this decides how values are written back. It keeps
+// every stored value as it is (F26): no NO_ZERO_DATE / NO_ZERO_IN_DATE /
+// strict mode, which turn dates such as 2019-00-15 into 0000-00-00 or
+// reject them; ALLOW_INVALID_DATES for dates such as 2024-02-30;
+// NO_AUTO_VALUE_ON_ZERO so an id 0 stays 0; NO_ENGINE_SUBSTITUTION so a
+// missing storage engine fails instead of being swapped silently. Nothing
+// that changes parsing (ANSI_QUOTES, NO_BACKSLASH_ESCAPES) or values
+// (PAD_CHAR_TO_FULL_LENGTH, EMPTY_STRING_IS_NULL). It contains no value
+// MySQL 8 removed (F18). Triggers and routines get their own sql_mode back
+// after the restore (F27, objects.go).
+const DataSQLMode = "NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION,ALLOW_INVALID_DATES"
+
 func DefaultsFile(group string, e Endpoint, password string, sqlMode *string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s]\n", group)

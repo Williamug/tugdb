@@ -40,8 +40,8 @@ The runner is started with `setsid nohup … &`, so it survives the SSH session 
 | Stage | What | Fails when |
 |---|---|---|
 | preflight | MyDumper/MyLoader present and ≥ 1.0; both databases reachable **from the server**; free disk | Tools missing or too old; a database unreachable; free space under 25% of the source size (warns under 100%) |
-| extract | MyDumper: data chunked by file size, zstd, triggers + routines + events. Into MySQL 8, its session `sql_mode` leaves out values MySQL 8 removed, so the dump never carries them (F18). Lock options follow the source (F24): `--skip-ddl-locks` on MySQL without BACKUP_ADMIN, `--no-trx-tables` with non-InnoDB tables under a lock. | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source**; the dump's largest statement (`max-statement-size`) is bigger than the destination's `max_allowed_packet`, in which case nothing has been written to the destination yet |
-| restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown` | A `CRITICAL` line or any non-zero exit. Known causes (too-large rows, rejected `sql_mode`, missing owners) are explained in plain words. |
+| extract | MyDumper: data chunked by file size, zstd, triggers + routines + events. Its session `sql_mode` is fixed (see restore), so the dump never carries values MySQL 8 removed (F18). Lock options follow the source (F24): `--skip-ddl-locks` on MySQL without BACKUP_ADMIN, `--no-trx-tables` with non-InnoDB tables under a lock. | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source**; the dump's largest statement (`max-statement-size`) is bigger than the destination's `max_allowed_packet`, in which case nothing has been written to the destination yet |
+| restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown`. Data is dumped and restored under a fixed `sql_mode` that keeps every stored value (F26). Then each trigger, routine and event whose `sql_mode` differs from the source's is recreated under the source's (F27). | A `CRITICAL` line or any non-zero exit. Known causes (too-large rows, rejected `sql_mode`, missing owners) are explained in plain words. An object that can't be recreated under its source mode is put back and the stage fails. |
 | verify | Lists of tables, views, triggers, procedures, functions, events, foreign keys; every DEFINER exists on the destination; per table, the row count and a **checksum of every row** (see below). With `--verify quick`, exact `COUNT(*)` instead of checksums. Tables are compared in parallel (`--workers`). | Any difference; or routines the source user can't see (F23) |
 | cleanup | Delete `dump/` | — |
 
@@ -67,6 +67,8 @@ Each server hashes its own rows, so the data isn't copied again for checking. On
 5. **When a table differs** and has a single integer primary key, it is split into 64 key ranges, each checksummed on both sides. The result names up to five differing ranges (`id 1–16`).
 
 Columns that exist on only one side are reported as such, without a content comparison.
+
+Besides rows, verification compares each trigger's, routine's and event's `sql_mode` (F27), ignoring order and the values MySQL 8 removed without effect.
 
 The checksum can't tell *which* side is right, only that they differ. If the copy ran without locks (no RELOAD and MyISAM tables), writes by the application during the copy are the most likely cause, and the failure message says so.
 

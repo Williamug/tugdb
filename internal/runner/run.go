@@ -134,7 +134,8 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 		}
 	}
 
-	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, r.job.DumpSQLMode)), 0o600); err != nil {
+	dataMode := DataSQLMode
+	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, &dataMode)), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword, nil)), 0o600); err != nil {
@@ -209,10 +210,17 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 	if failure == nil && code != 0 {
 		failure = fmt.Errorf("myloader exited with code %d", code)
 	}
-	if failure == nil {
-		return "", nil
+	if failure != nil {
+		return "", explainRestoreFailure(failure, logPath)
 	}
-	return "", explainRestoreFailure(failure, logPath)
+	n, err := RestoreObjectModes(ctx, &r.job, r.secrets)
+	if err != nil {
+		return "", err
+	}
+	if n > 0 {
+		return fmt.Sprintf("%d trigger(s)/routine(s)/event(s) given back their source sql_mode", n), nil
+	}
+	return "", nil
 }
 
 // explainRestoreFailure turns MyLoader errors with a known cause into a

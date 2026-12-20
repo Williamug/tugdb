@@ -179,10 +179,9 @@ func TestJobValidate(t *testing.T) {
 		t.Fatalf("valid job rejected: %v", err)
 	}
 	j := testJob()
-	bad := "X'\n[client]\nhost=evil"
-	j.LockMode, j.Definers, j.Workers, j.Source.Host, j.DumpSQLMode = "LOCK_ALL", "steal", 0, "", &bad
+	j.LockMode, j.Definers, j.Workers, j.Source.Host = "LOCK_ALL", "steal", 0, ""
 	err := j.Validate()
-	for _, want := range []string{"lock mode", "definer mode", "workers", "source endpoint", "sql_mode"} {
+	for _, want := range []string{"lock mode", "definer mode", "workers", "source endpoint"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Validate error lacks %q: %v", want, err)
 		}
@@ -199,5 +198,43 @@ func TestMyDumperLockFlags(t *testing.T) {
 	a = MyDumperArgs(j, "x", "y")
 	if !slices.Contains(a, "--skip-ddl-locks") || !slices.Contains(a, "--no-trx-tables") {
 		t.Fatalf("lock flags missing: %v", a)
+	}
+}
+
+// The dump's sql_mode decides how every value is written back (F26).
+func TestDataSQLModeKeepsValues(t *testing.T) {
+	if !sqlModePattern.MatchString(DataSQLMode) {
+		t.Fatalf("DataSQLMode %q is not a plain mode list", DataSQLMode)
+	}
+	modes := strings.Split(DataSQLMode, ",")
+	for _, must := range []string{"NO_AUTO_VALUE_ON_ZERO", "ALLOW_INVALID_DATES", "NO_ENGINE_SUBSTITUTION"} {
+		if !slices.Contains(modes, must) {
+			t.Errorf("DataSQLMode lacks %s", must)
+		}
+	}
+	for _, never := range []string{"NO_ZERO_DATE", "NO_ZERO_IN_DATE", "STRICT_TRANS_TABLES", "STRICT_ALL_TABLES", "TRADITIONAL",
+		"ANSI_QUOTES", "NO_BACKSLASH_ESCAPES", "PAD_CHAR_TO_FULL_LENGTH", "EMPTY_STRING_IS_NULL", "NO_AUTO_CREATE_USER", "ORACLE"} {
+		if slices.Contains(modes, never) {
+			t.Errorf("DataSQLMode must not contain %s", never)
+		}
+	}
+	f := DefaultsFile("mydumper", testJob().Source, "pw", &[]string{DataSQLMode}[0])
+	if !strings.Contains(f, "[mydumper_session_variables]\nSQL_MODE='"+DataSQLMode+"'") {
+		t.Errorf("defaults file lacks the session sql_mode:\n%s", f)
+	}
+}
+
+func TestTargetMode(t *testing.T) {
+	if got := targetMode("NO_AUTO_CREATE_USER,STRICT_TRANS_TABLES", true); got != "STRICT_TRANS_TABLES" {
+		t.Errorf("MySQL 8: got %q", got)
+	}
+	if got := targetMode("NO_AUTO_CREATE_USER,STRICT_TRANS_TABLES", false); got != "NO_AUTO_CREATE_USER,STRICT_TRANS_TABLES" {
+		t.Errorf("MariaDB: got %q", got)
+	}
+	if got := targetMode("NO_AUTO_VALUE_ON_ZERO,INVALID_DATES", false); got != "NO_AUTO_VALUE_ON_ZERO,ALLOW_INVALID_DATES" {
+		t.Errorf("MariaDB routine alias: got %q", got)
+	}
+	if got := targetMode("", true); got != "" {
+		t.Errorf("empty: got %q", got)
 	}
 }

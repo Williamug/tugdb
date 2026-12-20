@@ -65,11 +65,6 @@ type Job struct {
 	KeepStaging      bool   `json:"keep_staging"`
 	// VerifyLevel is verify.Checksum (default when empty) or verify.Quick.
 	VerifyLevel string `json:"verify_level,omitempty"`
-	// DumpSQLMode, when not nil, is the sql_mode MyDumper's session uses
-	// instead of the source's (possibly empty), so the dump does not carry
-	// values the destination rejects (F18). MyDumper writes its session
-	// sql_mode into every dump file.
-	DumpSQLMode *string `json:"dump_sql_mode,omitempty"`
 
 	// What the controller saw on the source, to check the dump against (F20).
 	SourceBytes  int64    `json:"source_bytes"`
@@ -182,9 +177,6 @@ func (j *Job) Validate() error {
 	case DefinersKeep, DefinersReown:
 	default:
 		errs = append(errs, fmt.Errorf("unknown definer mode %q", j.Definers))
-	}
-	if j.DumpSQLMode != nil && !sqlModePattern.MatchString(*j.DumpSQLMode) {
-		errs = append(errs, fmt.Errorf("invalid dump sql_mode %q", *j.DumpSQLMode))
 	}
 	switch j.VerifyLevel {
 	case "", "checksum", "quick":
