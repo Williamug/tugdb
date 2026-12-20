@@ -223,6 +223,24 @@ func TestHiddenRoutinesBlock(t *testing.T) {
 	}
 }
 
+// F23: a user that can't see routines gets an empty list, not an error.
+func TestInvisibleRoutines(t *testing.T) {
+	src := baseSource()
+	if hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "source.routines_invisible") != nil {
+		t.Fatal("reported without cause")
+	}
+	src.RoutinesInvisible = true
+	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "source.routines_invisible"); f == nil || f.Severity != Blocker || a.Feasible || !strings.Contains(f.Hint, "EXECUTE") {
+		t.Fatalf("expected blocker with a hint, got %+v", a.Findings)
+	}
+	src.PrivilegesIncomplete = true // a role may grant it
+	a = Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "source.routines_invisible"); f == nil || f.Severity != Warning {
+		t.Fatalf("expected warning with roles, got %+v", a.Findings)
+	}
+}
+
 func TestRemovedSQLModes(t *testing.T) {
 	src := baseSource()
 	src.SQLMode = "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"

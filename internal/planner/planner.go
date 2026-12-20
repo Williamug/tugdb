@@ -380,6 +380,17 @@ func mibf(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 // exported as broken statements and lost (F17, found in the lab: MyDumper
 // writes "(null);" and MyLoader then crashes, leaving a half-restored schema).
 func checkHiddenRoutines(in Input, a *Assessment) {
+	if s := in.Source; s.RoutinesInvisible {
+		// F23: the server lists no routines to this user, without an error,
+		// so they would be silently left behind; verification would then fail.
+		sev := Blocker
+		if s.PrivilegesIncomplete {
+			sev = Warning // a role may grant what we can't see
+		}
+		a.add(sev, "source.routines_invisible",
+			"The source user's privileges don't let it see stored procedures and functions: the server lists none to it, without an error. Any that exist would not be copied, and verification can't check them.",
+			fmt.Sprintf("Grant EXECUTE on `%s`.* to this user (reading their code may also need SHOW CREATE ROUTINE / SHOW_ROUTINE), or connect as their owner. Then plan again.", s.Database))
+	}
 	if len(in.Source.HiddenRoutines) == 0 {
 		return
 	}

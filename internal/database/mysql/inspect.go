@@ -265,6 +265,12 @@ func (c *Conn) definers(ctx context.Context, inv *database.Inventory) error {
 		}
 		inv.HiddenRoutines = dedupe(hidden)
 
+		// SHOW GRANTS needs no privilege; if it fails anyway, assume visible
+		// rather than block on a guess.
+		if grants, err := c.strings(ctx, "SHOW GRANTS"); err == nil {
+			inv.RoutinesInvisible = !slices.ContainsFunc(grants, func(g string) bool { return database.GrantCoversRoutines(g, c.Database) })
+		}
+
 		rows, err := c.DB.QueryContext(ctx, `
 			SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c
 			JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME

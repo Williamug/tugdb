@@ -109,6 +109,10 @@ type Inventory struct {
 	// cannot read (information_schema returns NULL). Dump tools export them as
 	// broken statements, e.g. MyDumper writes "(null);".
 	HiddenRoutines []string `json:"hidden_routines,omitempty"`
+	// RoutinesInvisible is true when the connecting user's grants don't let
+	// it see stored routines at all: information_schema then lists none, with
+	// no error, and Procedures/Functions count only what it happens to own (F23).
+	RoutinesInvisible bool `json:"routines_invisible,omitempty"`
 	// Accounts lists every "user@host" on the server, or is nil when the
 	// connecting user cannot read mysql.user.
 	Accounts []string `json:"-"`
