@@ -85,14 +85,14 @@ asks before writing to the destination.`,
 			if err != nil {
 				return err
 			}
-			lockMode, lockWhy := migrate.LockMode(src)
+			locking := migrate.LockMode(src)
 			workers := opts.Workers
 			if workers == 0 {
 				workers = a.Workers
 			}
 
 			// 2. Show exactly what will happen, then ask.
-			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, lockWhy, definers, workers, opts.Overwrite)
+			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, locking.Explanation, definers, workers, opts.Overwrite)
 			if !yes {
 				ok, err := confirm(cmd.InOrStdin(), e.errOut, "Start the migration?")
 				if err != nil {
@@ -145,7 +145,8 @@ asks before writing to the destination.`,
 			job := &runner.Job{
 				ID: migrate.NewID(now), CreatedAt: now, Version: app.Version,
 				Source: place.Source, Destination: place.Destination,
-				Workers: workers, LockMode: lockMode, Definers: definers,
+				Workers: workers, LockMode: locking.Mode, Definers: definers,
+				SkipDDLLocks: locking.SkipDDLLocks, NonTransactional: locking.NonTransactional,
 				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging, VerifyLevel: verifyLevel,
 				SourceBytes: src.TotalBytes(),
 				DumpSQLMode: dumpSQLMode(src, dst),
@@ -161,7 +162,7 @@ asks before writing to the destination.`,
 			rec := &sqlite.Migration{ID: job.ID, Source: srcName, Destination: dstName, Strategy: string(a.Strategy),
 				Status: runner.StatusRunning, StartedAt: &now,
 				Config: sqlite.MigrationConfig{RunnerVia: place.Via, RunnerHost: host.Name, RunnerBin: bin,
-					LockMode: lockMode, Definers: definers, Overwrite: opts.Overwrite, Workers: workers}}
+					LockMode: locking.Mode, Definers: definers, Overwrite: opts.Overwrite, Workers: workers}}
 			if err := e.store.CreateMigration(ctx, rec); err != nil {
 				return err
 			}

@@ -163,7 +163,7 @@ Refuses before copying when: the plan has blockers (exit 2); the destination isn
 
 Into MySQL 8, `sql_mode` values it removed but that never affected data (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of the dump; the summary says so.
 
-Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped.
+Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped. With RELOAD and non-InnoDB tables, the global read lock is held until those tables are copied, so the application's writes wait meanwhile. On MySQL without BACKUP_ADMIN, schema changes during the copy aren't blocked. The summary's `Snapshot` line says which applies.
 
 Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
 

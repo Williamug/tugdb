@@ -55,11 +55,14 @@ type Job struct {
 	Source      Endpoint `json:"source"`
 	Destination Endpoint `json:"destination"`
 
-	Workers     int    `json:"workers"`
-	LockMode    string `json:"lock_mode"`
-	Definers    string `json:"definers"`
-	Overwrite   bool   `json:"overwrite"`
-	KeepStaging bool   `json:"keep_staging"`
+	Workers  int    `json:"workers"`
+	LockMode string `json:"lock_mode"`
+	// SkipDDLLocks and NonTransactional adjust MyDumper's locking (F24).
+	SkipDDLLocks     bool   `json:"skip_ddl_locks,omitempty"`
+	NonTransactional bool   `json:"non_transactional,omitempty"`
+	Definers         string `json:"definers"`
+	Overwrite        bool   `json:"overwrite"`
+	KeepStaging      bool   `json:"keep_staging"`
 	// VerifyLevel is verify.Checksum (default when empty) or verify.Quick.
 	VerifyLevel string `json:"verify_level,omitempty"`
 	// DumpSQLMode, when not nil, is the sql_mode MyDumper's session uses

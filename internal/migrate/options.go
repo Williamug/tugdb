@@ -10,19 +10,45 @@ import (
 	"github.com/williamug/tugdb/internal/runner"
 )
 
-// LockMode picks MyDumper's lock mode from what the source allows (SP-08 #2, #3):
-// a global lock needs RELOAD; without it, a consistent snapshot is only
-// possible when every table is transactional.
-func LockMode(src *database.Inventory) (mode, explanation string) {
-	if src.HasPrivilege("RELOAD") {
-		return runner.LockAuto, "consistent snapshot (the source user may take a global read lock)"
-	}
+// Locking is how MyDumper takes its snapshot of the source.
+type Locking struct {
+	Mode string // runner.LockAuto, LockSafeNoLock or LockNone
+	// SkipDDLLocks: MySQL 8 without BACKUP_ADMIN can't take MyDumper's
+	// default DDL lock (LOCK INSTANCE FOR BACKUP), F24.
+	SkipDDLLocks bool
+	// NonTransactional: with a lock and non-InnoDB tables, MyDumper refuses
+	// to start unless told (--no-trx-tables); it then keeps the lock until
+	// those tables are copied, F24.
+	NonTransactional bool
+	Explanation      string
+}
+
+// LockMode picks MyDumper's locking from what the source allows (SP-08 #2,
+// #3, #22): a global lock needs RELOAD; without it, a consistent snapshot is
+// only possible when every table is transactional.
+func LockMode(src *database.Inventory) Locking {
+	var nonInnoDB int
 	for _, t := range src.Tables {
 		if !strings.EqualFold(t.Engine, "InnoDB") && t.Engine != "" {
-			return runner.LockNone, "NOT consistent: no RELOAD privilege and non-InnoDB tables, so writes during the copy may be missed. Stop the application's writes first"
+			nonInnoDB++
 		}
 	}
-	return runner.LockSafeNoLock, "consistent snapshot without a global lock (all tables are InnoDB)"
+	if src.HasPrivilege("RELOAD") {
+		l := Locking{Mode: runner.LockAuto, Explanation: "consistent snapshot (the source user may take a global read lock)"}
+		if nonInnoDB > 0 {
+			l.NonTransactional = true
+			l.Explanation = fmt.Sprintf("consistent snapshot (global read lock, held until the %d non-InnoDB table(s) are copied: writes wait meanwhile)", nonInnoDB)
+		}
+		if src.Flavor == database.FlavorMySQL && !src.HasPrivilege("BACKUP_ADMIN") {
+			l.SkipDDLLocks = true
+			l.Explanation += "; schema changes during the copy are not blocked (no BACKUP_ADMIN privilege)"
+		}
+		return l
+	}
+	if nonInnoDB > 0 {
+		return Locking{Mode: runner.LockNone, Explanation: "NOT consistent: no RELOAD privilege and non-InnoDB tables, so writes during the copy may be missed. Stop the application's writes first"}
+	}
+	return Locking{Mode: runner.LockSafeNoLock, Explanation: "consistent snapshot without a global lock (all tables are InnoDB)"}
 }
 
 // Options are the user's choices for a migration.
