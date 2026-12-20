@@ -5,6 +5,7 @@ package planner
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -69,6 +70,9 @@ type Input struct {
 	// or nil when it was not measured; RowMeasureError then says why.
 	LargestRow      *database.RowSize
 	RowMeasureError string
+	// ConvertCollations: the user agreed to convert collations the destination
+	// lacks to their closest equivalent (--convert-collations, F28).
+	ConvertCollations bool
 }
 
 // Assess runs every rule and picks a strategy.
@@ -128,29 +132,59 @@ func checkCompatibility(in Input, a *Assessment) {
 	}
 }
 
-func checkCollations(in Input, a *Assessment) {
-	if len(in.Destination.CollationsSupported) == 0 {
-		return
+// CollationConversions splits the source collations the destination lacks
+// into those with a faithful equivalent (convert) and those without (F28).
+func CollationConversions(src, dst *database.Inventory) (convert map[string]string, unmapped []string) {
+	if len(dst.CollationsSupported) == 0 {
+		return nil, nil
 	}
 	supported := map[string]bool{}
-	for _, c := range in.Destination.CollationsSupported {
-		supported[c] = true
+	for _, c := range dst.CollationsSupported {
+		supported[strings.ToLower(c)] = true
 	}
-	var missing []string
-	for _, c := range in.Source.CollationsUsed {
-		if !supported[c] {
-			missing = append(missing, c)
+	has := func(c string) bool { return supported[strings.ToLower(c)] }
+	convert = map[string]string{}
+	for _, c := range src.CollationsUsed {
+		if has(c) {
+			continue
+		}
+		if to := database.CollationEquivalent(c, has); to != "" {
+			convert[c] = to
+		} else {
+			unmapped = append(unmapped, c)
 		}
 	}
-	if len(missing) == 0 {
+	return convert, unmapped
+}
+
+func checkCollations(in Input, a *Assessment) {
+	convert, unmapped := CollationConversions(in.Source, in.Destination)
+	if len(unmapped) > 0 {
+		hint := "Convert the affected tables to a collation the destination supports, or choose a newer destination server."
+		if slices.ContainsFunc(unmapped, func(c string) bool { return strings.Contains(c, "_0900_") }) && in.Destination.Flavor == database.FlavorMariaDB {
+			hint = "MariaDB 11.4.5+ accepts MySQL 8's *_0900_* collations. Otherwise change these on the source; TugDB has no faithful equivalent for them on this server."
+		}
+		a.add(Blocker, "compat.collation",
+			fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(unmapped, ", ")), hint)
+	}
+	if len(convert) == 0 {
 		return
 	}
-	hint := "Convert the affected tables to a collation the destination supports, or choose a newer destination server."
-	if slices.ContainsFunc(missing, func(c string) bool { return strings.Contains(c, "_0900_") }) && in.Destination.Flavor == database.FlavorMariaDB {
-		hint = "MySQL 8 *_0900_* collations are missing on this MariaDB version; MariaDB 11.4.5+ accepts them, or map to utf8mb4_unicode_ci / utf8mb4_uca1400_ai_ci."
+	var pairs []string
+	for from, to := range convert {
+		pairs = append(pairs, from+" → "+to)
+	}
+	slices.Sort(pairs)
+	const differences = "Measured on every character: Latin and Greek letters, accents, digits and trailing spaces compare and sort the same. Differences: 2 rare symbols (U+06DE, U+108D) become ignored, so values differing only by them would collide in a unique index (the restore then stops with a duplicate-key error); about 2,300 rarer characters, mostly added to Unicode after 2009, and Ukrainian І/Ї no longer equal each other or their base letter, so some searches match less; ` and ^ sort differently."
+	if in.ConvertCollations {
+		a.add(Warning, "compat.collation_converted",
+			fmt.Sprintf("Tables and columns will be converted on the destination: %s. %s", strings.Join(pairs, ", "), differences),
+			"Check queries that depend on sort order. The data itself is copied unchanged and verified.")
+		return
 	}
 	a.add(Blocker, "compat.collation",
-		fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(missing, ", ")), hint)
+		fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(slices.Sorted(maps.Keys(convert)), ", ")),
+		fmt.Sprintf("Options: migrate into MariaDB 11.4.5+ or MySQL, which have them; change the collation on the source; or pass --convert-collations to use the closest equivalent (%s). %s", strings.Join(pairs, ", "), differences))
 }
 
 func checkSourcePrivileges(in Input, a *Assessment) {

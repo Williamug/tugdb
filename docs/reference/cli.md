@@ -100,6 +100,10 @@ Inspects both connections in parallel, checks whether the migration can work, an
 
 Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Recommended strategy**, **Assessment**. Exits with 2 when there are blockers.
 
+| Flag | Description |
+|---|---|
+| `--convert-collations` | Show the plan as `tug migrate --convert-collations` would see it. |
+
 ### Checks
 
 | Code | Severity | Fires when |
@@ -109,7 +113,8 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `source.routines_invisible` | blocker | The source user's privileges don't let it see stored routines at all, so the server lists none (F23). A warning when a role may grant it. |
 | `source.routines_unreadable` | blocker | The source user can't read some routine definitions |
 | `source.privilege.show_view` / `.trigger` / `.event` | warning | Views, triggers or events exist but can't be exported |
-| `compat.collation` | blocker | The destination lacks a collation the source uses |
+| `compat.collation` | blocker | The destination lacks a collation the source uses. For MySQL 8's `utf8mb4_0900_ai_ci` / `utf8mb4_0900_bin` on older MariaDB, the hint lists the options, including `--convert-collations` and what it changes (F28). |
+| `compat.collation_converted` | warning | With `--convert-collations`: which collations will be converted, and what that changes |
 | `compat.cross_flavor` | warning | MySQL ↔ MariaDB |
 | `compat.downgrade` | warning | The destination is an older version |
 | `destination.privileges` | blocker | The destination user lacks privileges the objects need |
@@ -156,6 +161,7 @@ Plans, asks, then copies the source database to the destination through a runner
 | `--workers <n>` | Parallel threads for MyDumper and MyLoader. Default: from the plan. |
 | `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) |
 | `--detach` | Start and return without following progress. |
+| `--convert-collations` | Convert table and column collations the destination lacks to their closest equivalent: MySQL 8's `utf8mb4_0900_ai_ci` → `utf8mb4_unicode_520_nopad_ci` and `utf8mb4_0900_bin` → `utf8mb4_nopad_bin` on MariaDB before 11.4.5 (F28). Only the schema changes; data is copied as is and verified. Run `tug plan --convert-collations` first to see what changes. Other collations without an equivalent stay blocked. |
 | `--verify checksum\|quick` | Verification after the restore. `checksum` (default): object lists, owners, row counts and the content of every row. `quick`: object lists, owners and exact row counts only, for very large databases. |
 
 Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.

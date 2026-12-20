@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ func newMigrateCmd(e *env) *cobra.Command {
 		yes         bool
 		detach      bool
 		verifyLevel string
+		// convertCollations: collations the destination lacks become their
+		// closest equivalent (F28).
+		convertCollations bool
 	)
 	cmd := &cobra.Command{
 		Use:   "migrate <source> <destination>",
@@ -72,7 +76,9 @@ asks before writing to the destination.`,
 			if err != nil {
 				return err
 			}
-			a := planner.Assess(e.planInput(ctx, srcName, src, dst))
+			in := e.planInput(ctx, srcName, src, dst)
+			in.ConvertCollations = convertCollations
+			a := planner.Assess(in)
 			if !a.Feasible {
 				renderAssessment(e.out, srcName, dstName, src, dst, a)
 				return exitError{code: 2, msg: fmt.Sprintf("not migrating: the plan has %d blocker(s)", a.Count(planner.Blocker))}
@@ -146,7 +152,8 @@ asks before writing to the destination.`,
 				ID: migrate.NewID(now), CreatedAt: now, Version: app.Version,
 				Source: place.Source, Destination: place.Destination,
 				SourceFlavor: string(src.Flavor), DestinationFlavor: string(dst.Flavor),
-				Workers: workers, LockMode: locking.Mode, Definers: definers,
+				CollationMap: collationMap(convertCollations, src, dst),
+				Workers:      workers, LockMode: locking.Mode, Definers: definers,
 				SkipDDLLocks: locking.SkipDDLLocks, NonTransactional: locking.NonTransactional,
 				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging, VerifyLevel: verifyLevel,
 				SourceBytes: src.TotalBytes(),
@@ -186,6 +193,7 @@ asks before writing to the destination.`,
 	f.IntVar(&opts.Workers, "workers", 0, "parallel workers (default: from the plan)")
 	f.BoolVar(&opts.KeepStaging, "keep-staging", false, "keep the staged dump on the server after a verified migration")
 	f.BoolVar(&detach, "detach", false, "start the migration and return without following it")
+	f.BoolVar(&convertCollations, "convert-collations", false, "convert collations the destination lacks (MySQL 8's utf8mb4_0900_ai_ci on older MariaDB) to their closest equivalent; tug plan --convert-collations shows what changes")
 	f.StringVar(&verifyLevel, "verify", verify.Checksum, "verification after the restore: checksum (every row's content) or quick (row counts only, for very large databases)")
 	return cmd
 }
@@ -201,6 +209,14 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 		runner.DefinersKeep:  "kept as on the source",
 		runner.DefinersReown: "re-owned by the destination user",
 	}[definers])
+	if m := collationMap(true, src, dst); len(m) > 0 && hasConversion(a) {
+		var pairs []string
+		for from, to := range m {
+			pairs = append(pairs, from+" → "+to)
+		}
+		slices.Sort(pairs)
+		fmt.Fprintf(w, "Collations   converted: %s (--convert-collations)\n", strings.Join(pairs, ", "))
+	}
 	if dropped := removedModes(src, dst); len(dropped) > 0 {
 		fmt.Fprintf(w, "sql_mode     %s left out of triggers' and routines' sql_mode (MySQL 8 rejects it; no effect on data)\n", strings.Join(dropped, ", "))
 	}
@@ -212,6 +228,29 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 		fmt.Fprintf(w, "Warnings     %d (run `%s plan %s %s` for details)\n", n, app.Binary, srcName, dstName)
 	}
 	fmt.Fprintln(w, "\nThe source is only read. A fresh backup of the source is still recommended.")
+}
+
+// hasConversion reports whether the plan agreed to convert collations.
+func hasConversion(a *planner.Assessment) bool {
+	for _, f := range a.Findings {
+		if f.Code == "compat.collation_converted" {
+			return true
+		}
+	}
+	return false
+}
+
+// collationMap is the table collation conversion the runner applies, when
+// the user asked for it.
+func collationMap(convert bool, src, dst *database.Inventory) map[string]string {
+	if !convert {
+		return nil
+	}
+	m, _ := planner.CollationConversions(src, dst)
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // removedModes lists the source sql_mode values MySQL 8 removed that are

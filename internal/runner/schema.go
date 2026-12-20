@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/williamug/tugdb/internal/database"
 )
 
 // MySQL 8 → MariaDB (F25). MyDumper's schema files carry MySQL-only text
@@ -23,7 +25,12 @@ import (
 //   - SET collation_connection = utf8mb4_0900_ai_ci before each view,
 //     trigger and routine: the connection collation it was created with.
 //     MariaDB before 11.4.5 doesn't know MySQL's 0900 collations, so it is
-//     replaced by the closest one the destination has.
+//     replaced by the equivalent the destination has
+//     (database.CollationEquivalent).
+//
+// With --convert-collations (F28), table and column collations the
+// destination lacks are replaced too, in table definitions and the
+// database's default.
 //
 // Only the small *-schema* files are rewritten; data files are never touched.
 
@@ -32,30 +39,13 @@ var (
 	connCollation = regexp.MustCompile(`(?m)^(SET collation_connection\s*=\s*)'?([A-Za-z0-9_]+)'?(\s*;)`)
 )
 
-// collationFor returns the MariaDB collation to use for a MySQL one the
-// destination lacks, or "" when there is no faithful equivalent.
-func collationFor(mysql string, supported func(string) bool) string {
-	var candidates []string
-	switch {
-	case strings.HasPrefix(mysql, "utf8mb4_0900_") && strings.HasSuffix(mysql, "_ai_ci"):
-		// UCA 9.0, accent- and case-insensitive. Nearest before 11.4: UCA 5.2.
-		candidates = []string{"utf8mb4_uca1400_ai_ci", "utf8mb4_unicode_520_ci", "utf8mb4_unicode_ci"}
-	case mysql == "utf8mb4_0900_bin":
-		candidates = []string{"utf8mb4_bin"}
-	}
-	for _, c := range candidates {
-		if supported(c) {
-			return c
-		}
-	}
-	return ""
-}
-
 // SchemaFixes counts what AdjustSchemaForMariaDB changed.
 type SchemaFixes struct {
 	Encryption int               // tables whose ENCRYPTION='N' was removed
 	Collations map[string]string // MySQL collation → replacement
 	Objects    int               // views/triggers/routines whose connection collation was replaced
+	Tables     int               // table definitions whose collations were converted
+	Converted  map[string]string // table collation conversions applied
 }
 
 func (f SchemaFixes) String() string {
@@ -66,6 +56,9 @@ func (f SchemaFixes) String() string {
 	for from, to := range f.Collations {
 		parts = append(parts, fmt.Sprintf("connection collation %s → %s for %d view(s)/trigger(s)/routine(s)", from, to, f.Objects))
 	}
+	for from, to := range f.Converted {
+		parts = append(parts, fmt.Sprintf("collation %s → %s in %d table definition(s)", from, to, f.Tables))
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -73,7 +66,22 @@ func (f SchemaFixes) String() string {
 // MariaDB destination. supported reports whether the destination knows a
 // collation.
 func AdjustSchemaForMariaDB(dir string, supported func(string) bool) (SchemaFixes, error) {
-	fixes := SchemaFixes{Collations: map[string]string{}}
+	return AdjustSchema(dir, true, supported, nil)
+}
+
+// AdjustSchema rewrites the dump's schema files in dir: the MySQL → MariaDB
+// fixes when mariadb is set, and the table collation conversions in tables.
+func AdjustSchema(dir string, mariadb bool, supported func(string) bool, tables map[string]string) (SchemaFixes, error) {
+	fixes := SchemaFixes{Collations: map[string]string{}, Converted: map[string]string{}}
+	type conversion struct {
+		re *regexp.Regexp
+		to string
+	}
+	var convs []conversion
+	for from, to := range tables {
+		convs = append(convs, conversion{regexp.MustCompile(`(?i)(COLLATE\s*=?\s*)` + regexp.QuoteMeta(from) + `\b`), to})
+		fixes.Converted[from] = to
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-schema*.sql*"))
 	if err != nil {
 		return fixes, err
@@ -85,31 +93,46 @@ func AdjustSchemaForMariaDB(dir string, supported func(string) bool) (SchemaFixe
 		}
 		out := text
 		name := strings.TrimSuffix(filepath.Base(path), ".zst")
+		// Table definitions and the database's default collation.
+		if strings.HasSuffix(name, "-schema.sql") || strings.HasSuffix(name, "-schema-create.sql") {
+			changed := false
+			for _, c := range convs {
+				if c.re.Match(out) {
+					out = c.re.ReplaceAll(out, []byte("${1}"+c.to))
+					changed = true
+				}
+			}
+			if changed && strings.HasSuffix(name, "-schema.sql") {
+				fixes.Tables++
+			}
+		}
 		// Table definitions (including a view's placeholder table) only.
-		if strings.HasSuffix(name, "-schema.sql") {
+		if mariadb && strings.HasSuffix(name, "-schema.sql") {
 			if n := len(encryptionOff.FindAllIndex(out, -1)); n > 0 {
 				out = encryptionOff.ReplaceAll(out, nil)
 				fixes.Encryption += n
 			}
 		}
 		var bad error
-		out = connCollation.ReplaceAllFunc(out, func(m []byte) []byte {
-			g := connCollation.FindSubmatch(m)
-			coll := string(g[2])
-			if supported(coll) {
-				return m
+		if mariadb {
+			out = connCollation.ReplaceAllFunc(out, func(m []byte) []byte {
+				g := connCollation.FindSubmatch(m)
+				coll := string(g[2])
+				if supported(coll) {
+					return m
+				}
+				to := database.CollationEquivalent(coll, supported)
+				if to == "" {
+					bad = fmt.Errorf("%s: the destination doesn't support collation %s and has no equivalent", filepath.Base(path), coll)
+					return m
+				}
+				fixes.Collations[coll] = to
+				fixes.Objects++
+				return []byte(string(g[1]) + to + string(g[3]))
+			})
+			if bad != nil {
+				return fixes, bad
 			}
-			to := collationFor(coll, supported)
-			if to == "" {
-				bad = fmt.Errorf("%s: the destination doesn't support collation %s and has no equivalent", filepath.Base(path), coll)
-				return m
-			}
-			fixes.Collations[coll] = to
-			fixes.Objects++
-			return []byte(string(g[1]) + to + string(g[3]))
-		})
-		if bad != nil {
-			return fixes, bad
 		}
 		if !bytes.Equal(out, text) {
 			if err := writeDumpFile(path, out); err != nil {

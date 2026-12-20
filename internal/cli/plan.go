@@ -18,7 +18,8 @@ import (
 )
 
 func newPlanCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var convert bool
+	cmd := &cobra.Command{
 		Use:   "plan <source> <destination>",
 		Short: "Assess whether a migration is feasible and recommend a strategy (moves no data)",
 		Long: `Inspect both connections, check compatibility, privileges and consistency
@@ -37,7 +38,9 @@ Exit code 2 means the plan has blockers.`,
 				return err
 			}
 
-			a := planner.Assess(e.planInput(ctx, args[0], src, dst))
+			in := e.planInput(ctx, args[0], src, dst)
+			in.ConvertCollations = convert
+			a := planner.Assess(in)
 
 			if e.json {
 				if err := printJSON(e.out, a); err != nil {
@@ -52,6 +55,8 @@ Exit code 2 means the plan has blockers.`,
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&convert, "convert-collations", false, "show the plan as if collations the destination lacks were converted to their closest equivalent (see tug migrate --convert-collations)")
+	return cmd
 }
 
 // rowMeasureTimeout bounds the largest-row measurement, which reads the
