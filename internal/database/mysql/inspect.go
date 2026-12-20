@@ -265,10 +265,27 @@ func (c *Conn) definers(ctx context.Context, inv *database.Inventory) error {
 		}
 		inv.HiddenRoutines = dedupe(hidden)
 
-		if err := c.DB.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM information_schema.COLUMNS
-			WHERE TABLE_SCHEMA = ? AND DATA_TYPE IN ('mediumblob','longblob','mediumtext','longtext','json')`,
-			c.Database).Scan(&inv.LargeObjectColumns); err != nil {
+		rows, err := c.DB.QueryContext(ctx, `
+			SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c
+			JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+			WHERE c.TABLE_SCHEMA = ? AND t.TABLE_TYPE = 'BASE TABLE'
+			  AND c.DATA_TYPE IN ('mediumblob','longblob','mediumtext','longtext','json')
+			ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`, c.Database)
+		if err != nil {
+			return err
+		}
+		inv.LargeObjects = map[string][]string{}
+		for rows.Next() {
+			var table, column string
+			if err := rows.Scan(&table, &column); err != nil {
+				rows.Close()
+				return err
+			}
+			inv.LargeObjects[table] = append(inv.LargeObjects[table], column)
+			inv.LargeObjectColumns++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return err
 		}
 	}

@@ -113,7 +113,8 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `destination.read_only` | blocker | The destination server is read-only |
 | `destination.not_empty` | warning | The destination database already has tables |
 | `objects.definer_missing` | warning | Objects are owned by accounts missing on the destination |
-| `settings.max_allowed_packet` | warning | The destination packet limit is smaller than the source's, and large columns exist |
+| `settings.max_allowed_packet` | blocker / warning | Blocker when the measured largest row doesn't fit the destination's `max_allowed_packet`; warning when it couldn't be measured |
+| `settings.max_allowed_packet_ok` | note | The destination's limit is smaller than the source's, but the measured largest row fits |
 | `settings.sql_mode_incompatible` | blocker | The source uses a compatibility `sql_mode` (`ORACLE`, `MSSQL`, …) that MySQL 8 removed |
 | `settings.sql_mode_removed` | note | Harmless removed values (`NO_AUTO_CREATE_USER`, …) will be left out of the dump |
 | `consistency.non_transactional` | warning | Non-InnoDB tables exist |

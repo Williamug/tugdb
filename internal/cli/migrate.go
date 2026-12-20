@@ -16,7 +16,6 @@ import (
 	"github.com/williamug/tugdb/internal/app"
 	"github.com/williamug/tugdb/internal/connection"
 	"github.com/williamug/tugdb/internal/database"
-	"github.com/williamug/tugdb/internal/engines"
 	"github.com/williamug/tugdb/internal/migrate"
 	"github.com/williamug/tugdb/internal/planner"
 	"github.com/williamug/tugdb/internal/remote"
@@ -68,7 +67,7 @@ asks before writing to the destination.`,
 			if err != nil {
 				return err
 			}
-			a := planner.Assess(planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)})
+			a := planner.Assess(e.planInput(ctx, srcName, src, dst))
 			if !a.Feasible {
 				renderAssessment(e.out, srcName, dstName, src, dst, a)
 				return exitError{code: 2, msg: fmt.Sprintf("not migrating: the plan has %d blocker(s)", a.Count(planner.Blocker))}

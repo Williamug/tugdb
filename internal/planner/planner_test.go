@@ -178,14 +178,39 @@ func TestDefinerMissingOnDestination(t *testing.T) {
 func TestPacketSize(t *testing.T) {
 	src, dst := baseSource(), baseDest()
 	src.LargeObjectColumns, src.MaxAllowedPacket, dst.MaxAllowedPacket = 2, 64<<20, 4<<20
-	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	if hasCode(a, "settings.max_allowed_packet") == nil {
-		t.Fatal("expected max_allowed_packet warning")
+	if !NeedsRowMeasurement(src, dst) {
+		t.Fatal("a smaller destination limit with large columns needs measuring")
+	}
+	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), RowMeasureError: "it took longer than 1m0s"})
+	if f := hasCode(a, "settings.max_allowed_packet"); f == nil || f.Severity != Warning || !strings.Contains(f.Message, "took longer") {
+		t.Fatalf("unmeasured: expected the may-not-fit warning with the reason, got %+v", f)
+	}
+
+	// Measured in the lab: a 6 MiB blob becomes an 11 MB statement.
+	big := &database.RowSize{Table: "attachments", StatementBytes: 11390157}
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), LargestRow: big})
+	f := hasCode(a, "settings.max_allowed_packet")
+	if f == nil || f.Severity != Blocker || a.Feasible || !strings.Contains(f.Message, "attachments") || !strings.Contains(f.Hint, "67108864") {
+		t.Fatalf("a row that cannot fit must block, naming the table and a value: %+v", f)
+	}
+
+	dst.MaxAllowedPacket = 16 << 20
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), LargestRow: big})
+	if hasCode(a, "settings.max_allowed_packet") != nil || hasCode(a, "settings.max_allowed_packet_ok") == nil || !a.Feasible {
+		t.Fatalf("a row that fits is information only: %+v", a.Findings)
+	}
+	dst.MaxAllowedPacket = 4 << 20
+
+	if got := suggestedPacket(11390157); got != 64<<20 {
+		t.Errorf("suggestedPacket(11 MB) = %d, want 64 MiB", got)
+	}
+	if got := suggestedPacket(100 << 20); got != 128<<20 {
+		t.Errorf("suggestedPacket(100 MiB) = %d, want 128 MiB", got)
 	}
 	dst.MaxAllowedPacket = 64 << 20
 	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	if hasCode(a, "settings.max_allowed_packet") != nil {
-		t.Error("no warning expected with equal limits")
+	if hasCode(a, "settings.max_allowed_packet") != nil || NeedsRowMeasurement(src, dst) {
+		t.Error("nothing to check with equal limits")
 	}
 }
 

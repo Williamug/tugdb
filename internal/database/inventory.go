@@ -117,6 +117,8 @@ type Inventory struct {
 	MaxAllowedPacket int64 `json:"max_allowed_packet"`
 	// LargeObjectColumns counts MEDIUM/LONG BLOB and TEXT columns, which can hold rows above a small packet limit.
 	LargeObjectColumns int `json:"large_object_columns"`
+	// LargeObjects lists those columns by table (base tables only).
+	LargeObjects map[string][]string `json:"large_objects,omitempty"`
 
 	Binlog         Binlog `json:"binlog"`
 	MaxConnections int    `json:"max_connections"`
@@ -142,6 +144,15 @@ func (i *Inventory) HasPrivilege(p string) bool {
 		}
 	}
 	return false
+}
+
+// RowSize is the measured size of the largest row as a dump statement.
+type RowSize struct {
+	Table string `json:"table"`
+	// StatementBytes estimates the INSERT statement the dump tool writes for
+	// the largest row: its large columns quoted and escaped the way
+	// mysql_real_escape_string does, plus room for the other columns.
+	StatementBytes int64 `json:"statement_bytes"`
 }
 
 // Inspector reads an Inventory from a live server.

@@ -225,37 +225,44 @@ The lab data copies in a second. To have time to press Ctrl-C mid-way, make the 
 
 ## 9. Moving to MySQL 8 instead: two more traps
 
-The VPS also runs MySQL 8.4. Moving from MariaDB to MySQL is where hand-written scripts often break:
+The VPS also runs MySQL 8.4. Moving from MariaDB to MySQL is where hand-written scripts often break. Ask first:
 
 ```bash
-tug migrate cpanel vps-mysql --definers reown
+tug plan cpanel vps-mysql
 ```
 
-The summary has a new line:
-
 ```
-sql_mode     NO_AUTO_CREATE_USER left out of the dump (MySQL 8 rejects it; no effect on data)
-```
-
-**Trap 1, handled for you:** cPanel's `sql_mode` (a list of rules for how strict the server is) includes a value MySQL 8 deleted. An ordinary dump carries it into every file, and MySQL 8 crashes the restore. TugDB leaves it out, which is safe because that value only ever affected creating users. (If the source used a mode that *does* change behaviour, such as `ORACLE`, `plan` blocks instead.)
-
-Answer `y`. This time it fails at the restore stage:
-
-```
-[3/5] restore   ✗
-      a row or statement is larger than the destination's max_allowed_packet (F7). Raise it on the destination
-      (SET GLOBAL max_allowed_packet = 1073741824; and in my.cnf), then run the migration again with --overwrite
+Measuring the largest rows in attachments, json_docs (the destination accepts smaller packets than the source; up to 1m0s)…
+...
+Blockers:
+  - The largest row (in table attachments) becomes a statement of about 10.9 MiB in the dump, but the destination
+    accepts at most 4.0 MiB (max_allowed_packet). The restore would fail.
+    → On the destination: SET GLOBAL max_allowed_packet = 67108864; and max_allowed_packet = 64M in my.cnf ...
+...
+Notes:
+  - The source sql_mode includes NO_AUTO_CREATE_USER, which MySQL 8.4.13 no longer accepts. TugDB leaves it out of the dump ...
 ```
 
-**Trap 2, which needs you:** this MySQL server only accepts statements up to 4 MB, and the shop has 6 MB file attachments. `tug plan cpanel vps-mysql` warned about this in advance. MyLoader itself only says "Lost connection error"; TugDB finds the real cause and tells you the fix. Changing a server setting is the server admin's decision, so TugDB doesn't do it for you. In the lab, this command plays the admin:
+**Trap 1, which needs you:** this MySQL server accepts statements of at most 4 MB, and the shop stores files in the database. The largest is 6 MB, and written out in a dump (binary data has to be escaped) it becomes a 10.9 MB statement. TugDB noticed that this server's limit is smaller than cPanel's, so it measured the actual largest row before deciding. A hand-written script finds out halfway through the restore, and MyLoader then only says "Lost connection error".
+
+Changing a server setting is the server admin's decision, so TugDB tells you the value instead of doing it. In the lab, this command plays the admin:
 
 ```bash
 tests/lab/scripts/lab.sh fix-packet
-tug migrate cpanel vps-mysql --definers reown --overwrite
+```
+
+**Trap 2, handled for you:** cPanel's `sql_mode` (a list of rules for how strict the server is) includes a value MySQL 8 deleted. An ordinary dump carries it into every file, and MySQL 8 crashes the restore. The note says TugDB leaves it out, which is safe because that value only ever affected creating users. (If the source used a mode that *does* change behaviour, such as `ORACLE`, `plan` blocks instead.)
+
+Now migrate and check:
+
+```bash
+tug migrate cpanel vps-mysql --definers reown
 make lab-oracle PORT=13308
 ```
 
-The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
+The summary shows `sql_mode NO_AUTO_CREATE_USER left out of the dump`. The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
+
+If the limit is changed between `plan` and the migration, or the measurement doesn't finish within a minute, the server makes the same check exactly, after the dump and **before writing anything** to the destination.
 
 ---
 
@@ -272,7 +279,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026. In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -291,8 +298,7 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 8 | `! tests/lab/scripts/lab.sh tug status` | All migrations, as last seen from your Mac |
 | 8 | `! tests/lab/scripts/lab.sh tug status <id>` | The server's answer: five stages, `completed` |
 | 8 | `! tests/lab/scripts/lab.sh tug logs <id>` | The runner's log from the server |
-| 9 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` | The packet-size warning and the `sql_mode` note |
-| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, then restore ✗ with the F7 explanation |
+| 9 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` | "Measuring the largest rows…", a **Blocker**: 10.9 MiB row vs 4.0 MiB limit; the `sql_mode` note |
 | 9 | `! tests/lab/scripts/lab.sh fix-packet` | The "VPS admin" raises `max_allowed_packet` |
-| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --overwrite --yes` | `completed` |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, `completed` |
 | 9 | `! make lab-oracle PORT=13308` | `ORACLE: IDENTICAL` (MariaDB 10.6 → MySQL 8.4) |
