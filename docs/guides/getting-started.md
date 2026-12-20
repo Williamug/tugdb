@@ -147,11 +147,11 @@ What happens:
 [1/5] preflight ✓  0s  mydumper 1.0.19, myloader 1.0.19
 [2/5] extract   ✓  1.2s  63.9 MiB staged, 970022 rows, matches source counts
 [3/5] restore   ✓  2.9s
-[4/5] verify    ✓  200ms  10 tables, 970022 rows, all objects present (quick check)
+[4/5] verify    ✓  …  10 tables, 970022 rows, content identical (checksum), all objects present
 [5/5] cleanup   ✓  0s  staged dump deleted
 ```
 
-A migration is **completed** only if verification passes: identical lists of tables, views, triggers, routines, events and foreign keys; exact row counts per table; and every object owner present on the destination. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
+A migration is **completed** only if verification passes: identical lists of tables, views, triggers, routines, events and foreign keys; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
 
 ### Detaching and reattaching
 
@@ -165,6 +165,14 @@ tug logs mig-20261219-201053-2350 --tool extract   # MyDumper's own output
 ```
 
 `--detach` starts the migration and returns immediately.
+
+### Checking a copy again later
+
+```bash
+tug verify cpanel vps
+```
+
+Compares the two databases row by row without copying anything, the same check a migration ends with. Both are only read.
 
 ### What the server needs
 
@@ -195,7 +203,6 @@ The state folder is created with permissions `0700` and the database with `0600`
 
 - `plan` inspects from your machine (or through the SSH tunnel). The runner re-checks reachability from the server before it moves anything ([ADR 0003](../decisions/0003-execution-placement.md)).
 - `plan` warns if MyDumper is missing **on your computer**; what matters is the server, which the runner checks in preflight.
-- Verification is "quick": names and exact row counts, not content checksums. A row changed in transit isn't detected yet (Phase 3).
 - No resume: a failed migration starts again from the beginning (Phase 3).
 - Into MySQL 8 from a source using a compatibility `sql_mode` (`ORACLE`, `MSSQL`, `DB2`, …): blocked, because dropping it could change how routines behave. Harmless removed values such as `NO_AUTO_CREATE_USER` are handled automatically.
 - Both databases must be reachable from one server. Tunnelling from one SSH host to another isn't supported yet.

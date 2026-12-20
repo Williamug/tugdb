@@ -21,6 +21,8 @@ tug [global flags] <command> [arguments] [flags]
 | 1 | Error |
 | 2 | `plan` or `migrate`: the plan has blockers |
 
+`tug verify` exits 1 when the databases differ.
+
 ---
 
 ## `tug version`
@@ -153,6 +155,7 @@ Plans, asks, then copies the source database to the destination through a runner
 | `--workers <n>` | Parallel threads for MyDumper and MyLoader. Default: from the plan. |
 | `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) |
 | `--detach` | Start and return without following progress. |
+| `--verify checksum\|quick` | Verification after the restore. `checksum` (default): object lists, owners, row counts and the content of every row. `quick`: object lists, owners and exact row counts only, for very large databases. |
 
 Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.
 
@@ -163,6 +166,31 @@ Into MySQL 8, `sql_mode` values it removed but that never affected data (`NO_AUT
 Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped.
 
 Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
+
+---
+
+## `tug verify <source> <destination>`
+
+Checks that the destination database matches the source, row by row. Both are only read. `tug migrate` does this automatically; use `tug verify` to check a copy again later, or one made some other way. [How the checksum works](runner.md#how-the-checksum-works).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--level checksum\|quick` | `checksum` | `quick` skips the content and compares row counts and objects. |
+| `--table <name>` | all | Compare only this table (repeatable). Objects are still compared. |
+| `--workers <n>` | `4` | Tables compared in parallel. |
+
+```
+TABLE           SOURCE ROWS  DESTINATION ROWS  CONTENT
+customers       1000         1000              different
+orders          5000         5000              identical
+...
+Verification (checksum): FAILED
+  table customers: same number of rows, but content differs in id 993–1008
+```
+
+It runs from your computer, through each connection's SSH tunnel when it has one. Each server computes its own checksums, so only small results cross the network. If the source is still being written to, differences are expected.
+
+Exit codes: 0 identical; 1 different (or an error). With `--json`, prints the full result.
 
 ---
 

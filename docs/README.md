@@ -31,7 +31,7 @@ Decision records override the original spec where they differ.
 
 | ADR | Decision |
 |---|---|
-| [0001](decisions/0001-beat-the-script.md) | TugDB must beat a 20-line script. The **failure catalogue** (F1–F22) defines its value. |
+| [0001](decisions/0001-beat-the-script.md) | TugDB must beat a 20-line script. The **failure catalogue** (F1–F24) defines its value. |
 | [0002](decisions/0002-v1-scope.md) | v1 is Phases 0–3. Live migration, physical backups, the dashboard and PostgreSQL wait until users ask. |
 | [0003](decisions/0003-execution-placement.md) | Migrations run in a detached **runner** on a server (the destination by default), never through the laptop unless asked. |
 | [0004](decisions/0004-testing-strategy.md) | Correctness is judged by an **independent oracle**, on hostile data, in a local lab. |
@@ -48,6 +48,6 @@ Decision records override the original spec where they differ.
 |---|---|---|
 | 0 | Research spikes (SP-01 … SP-10) | SP-08 first pass done |
 | 1 | CLI foundation: connections, inspect, plan | ✅ Done |
-| 2 | Logical migration through the runner | ✅ Done (quick verification) |
-| 3 | Resume, checksum verification, reports | Next |
+| 2 | Logical migration through the runner | ✅ Done |
+| 3 | Resume, checksum verification, reports | In progress: checksum verification ✅ |
 | 4+ | Performance, live migration, dashboard, PostgreSQL | Only if users ask (ADR 0002) |

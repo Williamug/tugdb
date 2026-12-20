@@ -141,10 +141,11 @@ Migration mig-20261220-061146-383b started on deploy@127.0.0.1:2222.
 [1/5] preflight ✓  0s  mydumper 1.0.19, myloader 1.0.19
 [2/5] extract   ✓  200ms  683.4 KiB staged, 9722 rows, matches source counts
 [3/5] restore   ✓  600ms
-[4/5] verify    ✓  0s  10 tables, 9722 rows, all objects present (quick check)
+[4/5] verify    ✓  300ms  10 tables, 9722 rows, content identical (checksum), all objects present
 [5/5] cleanup   ✓  0s  staged dump deleted
 
-Verification (quick): passed
+Verification (checksum): passed
+  Object lists, owners, exact row counts and a checksum of every row.
 Migration mig-20261220-061146-383b completed.
 ```
 
@@ -155,7 +156,7 @@ What each stage did, on the VPS:
 | preflight | Checked that MyDumper is installed and recent, that both databases are reachable **from the VPS**, and that there's disk space |
 | extract | Dumped the cPanel database to the VPS disk, then checked the dump holds exactly as many rows as the source |
 | restore | Loaded it into MariaDB 11.4 |
-| verify | Compared both sides: same tables, views, triggers, routines and foreign keys, exact row counts, and every owner exists |
+| verify | Compared both sides: same tables, views, triggers, routines and foreign keys, every owner exists, and **every row has the same content** (each server computed a checksum of its own rows) |
 | cleanup | Deleted the temporary dump |
 
 "Completed" means verification passed. If anything differs, TugDB says **FAILED** and shows the difference.
@@ -266,6 +267,58 @@ If the limit is changed between `plan` and the migration, or the measurement doe
 
 ---
 
+## 10. Damage the copy on purpose: content checks
+
+Row counts only prove the right *number* of rows arrived. Change one character on the VPS copy, a trailing space after a customer's name, the kind of damage a careless conversion causes:
+
+```bash
+tests/lab/scripts/lab.sh sql dst-mariadb "UPDATE customers SET name=CONCAT(name,' ') WHERE id=1; SELECT name = 'José Müller' AS looks_equal FROM customers WHERE id=1"
+```
+
+```
+| looks_equal |
+|           1 |
+```
+
+Even SQL says it's equal: MariaDB ignores trailing spaces when comparing. The row count is still 1000. Now ask TugDB:
+
+```bash
+tug verify cpanel vps-mariadb
+```
+
+```
+Comparing cpanel → vps-mariadb (checksum)…
+TABLE           SOURCE ROWS  DESTINATION ROWS  CONTENT
+attachments     203          203               identical
+audit_log       2000         2000              identical
+customers       1000         1000              different
+...
+Verification (checksum): FAILED
+  table customers: same number of rows, but content differs in id 1–16
+```
+
+It found the table and narrowed it to ids 1–16, without copying any data: each server computed checksums of its own rows. This is the same check every `tug migrate` ends with, so a damaged migration is never reported as completed. The independent checker agrees:
+
+```bash
+make lab-oracle
+```
+
+```
+customers       1000    1000    DATA DIFFERS
+ORACLE: DIFFERENT
+```
+
+Repair it by migrating again, then check:
+
+```bash
+tug migrate cpanel vps-mariadb --definers reown --overwrite --yes
+tug verify cpanel vps-mariadb
+```
+
+`content identical (checksum)` in the migration, and every table `identical`.
+
+`tug verify` works on any two databases, only reads them, and never needs the runner. `--table customers` checks one table; `--level quick` compares only counts. Before release, TugDB was tested with 13 kinds of damage like this (a flipped bit in a 6 MB file, a float's 7th digit, NULL turned into an empty string, a duplicated row in a table without a key…); it caught all of them, as did the oracle.
+
 ## Start over or stop
 
 | Command | Does |
@@ -279,7 +332,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -302,3 +355,8 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 9 | `! tests/lab/scripts/lab.sh fix-packet` | The "VPS admin" raises `max_allowed_packet` |
 | 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, `completed` |
 | 9 | `! make lab-oracle PORT=13308` | `ORACLE: IDENTICAL` (MariaDB 10.6 → MySQL 8.4) |
+| 10 | `! tests/lab/scripts/lab.sh sql dst-mariadb "UPDATE customers SET name=CONCAT(name,' ') WHERE id=1; SELECT name = 'José Müller' AS looks_equal FROM customers WHERE id=1"` | `looks_equal 1`: SQL can't see the damage |
+| 10 | `! tests/lab/scripts/lab.sh tug verify cpanel vps-mariadb` | `customers … different`, `content differs in id 1–16`, `FAILED` |
+| 10 | `! make lab-oracle` | `customers … DATA DIFFERS`, `ORACLE: DIFFERENT` |
+| 10 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes` | `content identical (checksum)`, `completed` |
+| 10 | `! tests/lab/scripts/lab.sh tug verify cpanel vps-mariadb` | Every table `identical`, `passed` |

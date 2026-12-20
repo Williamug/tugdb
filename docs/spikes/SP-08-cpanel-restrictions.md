@@ -33,6 +33,15 @@
 | 18 | **A crashed MyLoader leaves temporary folders and named pipes in `/tmp`.** | The tools' temp folder is the migration's run folder; it's removed after success and kept with a failed run. |
 | 19 | **Raw sizes mislead: a 6.0 MB blob became a 10.8 MB INSERT** once escaped (`LENGTH(QUOTE())` 11,324,621; MyDumper's `max-statement-size` 11,324,686). **That metadata value is the exact threshold:** a `max_allowed_packet` 1 KiB below it failed, 1 KiB above it succeeded. | `plan` measures quoted and escaped lengths (an upper estimate, 64 KiB margin), and the runner compares `max-statement-size` with the destination before restoring (F7). |
 
+### Found while building checksum verification
+
+| # | Finding | Consequence for TugDB |
+|---|---|---|
+| 20 | **Rendering a value as text is not the same on every server.** Measured across MariaDB 10.6, MariaDB 11.4 and MySQL 8.4 on the lab data: `CAST(… AS CHAR)` of integers, `DECIMAL(65,30)`, `FLOAT`, `DOUBLE`, dates, `DATETIME(6)`, `TIME` and `YEAR` agrees everywhere (with `time_zone` UTC); `BIT+0` agrees; `MD5` of text in any character set, binary, `ENUM`, `SET` and of MySQL `JSON` text against MariaDB `LONGTEXT` agrees. **`CAST(float AS DECIMAL(65,30))` gives different digits on all three, even between MariaDB versions.** | The checksum renders numbers with `CAST(… AS CHAR)` and everything else as `MD5` of stored bytes. Verified with no false alarms MariaDB → MariaDB, MariaDB → MySQL 8.4 and MySQL 8.0 (`JSON`) → MariaDB 11.4. |
+| 21 | **MySQL 8 converts the result of `QUOTE()` of a BLOB to the connection character set** and fails on binary data (`Error 3854`). MariaDB doesn't. Counting the escaped bytes with nested `REPLACE()` works, but `REPLACE` of `X'00'` on 6 MB blobs took over two minutes on MariaDB 10.6. `SET NAMES binary` makes `QUOTE()` work on both, in 0.3 s for 203 × 6 MB rows. | The row measurement runs on its own session with `SET NAMES binary` (fix PR separate from checksums). The integration test now includes bytes that are invalid text, on both engines. |
+| 22 | **A MySQL 8 source needs BACKUP_ADMIN for MyDumper's default DDL lock** (`LOCK INSTANCE FOR BACKUP`); RELOAD isn't enough. `--sync-thread-lock-mode` doesn't change it, and neither does `--no-backup-locks`; `--skip-ddl-locks` does, and FTWRL then works with RELOAD. With a MyISAM table, MyDumper then stops: "Non transactional table found … use `--trx-tables=0`". | New F24. The runner must pick `--skip-ddl-locks` and `--no-trx-tables` from the source's privileges and engines. |
+| 23 | **Without EXECUTE (or SHOW_ROUTINE), `information_schema.ROUTINES` lists nothing** on MySQL 8: no error, no hint. The lab's MySQL `migrator` user sees 0 of 2 routines. | New F23. Verification checks the source user's grants and reports routines as unverifiable; `plan` should warn. |
+
 ## Still to test
 
 - A real cPanel host (some allow SSH with a jailed shell; some offer `SHOW CREATE ROUTINE`).
