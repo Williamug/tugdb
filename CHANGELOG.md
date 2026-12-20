@@ -1,8 +1,28 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F27) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: values and objects kept exactly (`fix/zero-dates`)
+## Unreleased: MySQL 8 → MariaDB (`fix/mysql-to-mariadb-schema`)
+
+**Before:** every MySQL 8 → MariaDB migration failed in the restore (F25). Measured by loading each schema file of a MySQL 8.0 dump on its own (SP-08 finding 28):
+- **Both MariaDB 11.4 and 10.6** refuse `ENCRYPTION='N'`, which MyDumper writes on the placeholder table it creates for each view.
+- **MariaDB 10.6** also refuses `SET collation_connection = utf8mb4_0900_ai_ci`. That line comes before each view, trigger and routine, recording the MySQL 8 connection collation it was created with.
+
+**Now:** on MySQL → MariaDB, the runner rewrites the dump's small schema files before MyLoader runs. Data files are never touched.
+- `ENCRYPTION='N'` is removed. It means "not encrypted", MariaDB's default. `ENCRYPTION='Y'` is never dropped; the restore then fails with an explanation instead of silently storing encrypted data in the clear.
+- If the destination lacks MySQL's `utf8mb4_0900_*_ai_ci`, the connection collation of views, triggers and routines becomes the closest one it has (`utf8mb4_uca1400_ai_ci`, else `utf8mb4_unicode_520_ci`). It's the collation literals in an object's body compare under; table data is unaffected. Other 0900 collations with no equivalent stop the migration before anything is written.
+- The restore stage lists the changes, for example: `MySQL → MariaDB: ENCRYPTION='N' removed from 1 table definition(s); connection collation utf8mb4_0900_ai_ci → utf8mb4_unicode_520_ci for 4 view(s)/trigger(s)/routine(s)`.
+- If MyLoader still refuses an `ENCRYPTION` option or a collation, the error is explained in plain words.
+- New direct dependency: `github.com/klauspost/compress` (zstd, pure Go), already in TugDB's module graph at the same version. The runner reads and writes the compressed schema files itself, so the server needs no `zstd` tool.
+
+**Verified in the lab:**
+- **MySQL 8.0 → MariaDB 11.4 and → MariaDB 10.6:** both completed, checksums verified, oracle IDENTICAL, `JSON` → `LONGTEXT` included. On both copies the view returns its rows, the trigger fires, and the function and procedure run.
+- **cPanel story** into MariaDB 11.4 and MySQL 8.4: unchanged, IDENTICAL.
+- **Unit tests:** compressed and plain files, data files untouched, a supported collation kept, `ENCRYPTION='Y'` kept, a collation with no equivalent refused.
+
+**Found** (new F28): real MySQL 8 databases usually store tables in `utf8mb4_0900_ai_ci`, which MariaDB before 11.4.5 lacks. `plan` blocks this already (`compat.collation`). Converting would change sort order and which values a unique index treats as equal, so it waits for a decision.
+
+## Values and objects kept exactly (PR #9)
 
 **Before:** two kinds of silent change got past a "successful" restore.
 - **F26, data:** MyDumper writes its session `sql_mode` into the dump, and MyLoader restores under it. With `NO_ZERO_IN_DATE` and no strict mode, `2019-00-15` became `0000-00-00`. Under any mode without `ALLOW_INVALID_DATES`, `2024-02-30` did too. Lab: MySQL 8.0 → 8.4 lost 4 of 6 dates in a test table; MariaDB 10.6 → 11.4 lost the invalid date. MyLoader logged only `Warnings found during INSERT … (null)`.

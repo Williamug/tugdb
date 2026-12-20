@@ -95,6 +95,30 @@ func DestinationPacket(ctx context.Context, j *Job, sec Secrets) (int64, error) 
 	return n, err
 }
 
+// DestinationCollations returns the collations the destination knows, in
+// lower case.
+func DestinationCollations(ctx context.Context, j *Job, sec Secrets) (map[string]bool, error) {
+	dst, err := mysql.Open(ctx, endpointConn("destination", j.Destination), mysql.Secrets{Password: sec.DestinationPassword})
+	if err != nil {
+		return nil, fmt.Errorf("connect to destination: %w", err)
+	}
+	defer dst.Close()
+	rows, err := dst.DB.QueryContext(ctx, "SELECT COLLATION_NAME FROM information_schema.COLLATIONS")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(c)] = true
+	}
+	return out, rows.Err()
+}
+
 // CheckReach connects to both databases from the runner host before anything
 // runs. The laptop reaching a database proves nothing about the server (F10):
 // cPanel's Remote MySQL allowlist and firewalls are per client address.
