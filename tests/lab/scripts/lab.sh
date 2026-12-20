@@ -203,7 +203,15 @@ after="$1"
 d=$(ls -td ~/.tugdb/runs/*/ | head -1); d=${d%/}
 started=""
 for _ in $(seq 1 1200); do
-  if tr -d ' \n' < "$d/state.json" 2>/dev/null | grep -q '"name":"restore","status":"running"'; then started=1; break; fi
+  st=$(tr -d ' \n' < "$d/state.json" 2>/dev/null)
+  if grep -q '"name":"restore","status":"running"' <<<"$st"; then started=1; break; fi
+  # The lab's migration takes about two seconds: if it already ended, say so.
+  if grep -qE '^\{"id":"[^"]*","status":"(completed|failed)"' <<<"$st"; then
+    echo "$(basename "$d") already finished before its restore could be interrupted; nothing killed."
+    echo "Start the migration and the crash on one line, e.g.:"
+    echo "  tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach && tests/lab/scripts/lab.sh crash-runner"
+    exit 1
+  fi
   sleep 0.05
 done
 if [ -z "$started" ]; then echo "$(basename "$d") did not reach its restore within a minute; nothing killed"; exit 1; fi
