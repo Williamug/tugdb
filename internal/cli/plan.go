@@ -2,8 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
@@ -33,7 +37,7 @@ Exit code 2 means the plan has blockers.`,
 				return err
 			}
 
-			a := planner.Assess(planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)})
+			a := planner.Assess(e.planInput(ctx, args[0], src, dst))
 
 			if e.json {
 				if err := printJSON(e.out, a); err != nil {
@@ -48,6 +52,41 @@ Exit code 2 means the plan has blockers.`,
 			return nil
 		},
 	}
+}
+
+// rowMeasureTimeout bounds the largest-row measurement, which reads the
+// source's large columns once.
+const rowMeasureTimeout = 60 * time.Second
+
+// planInput builds the planner input, measuring the largest source row when
+// the destination's packet limit is in doubt (F7).
+func (e *env) planInput(ctx context.Context, srcName string, src, dst *database.Inventory) planner.Input {
+	in := planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)}
+	if !planner.NeedsRowMeasurement(src, dst) {
+		return in
+	}
+	tables := make([]string, 0, len(src.LargeObjects))
+	for t := range src.LargeObjects {
+		tables = append(tables, t)
+	}
+	sort.Strings(tables)
+	fmt.Fprintf(e.errOut, "Measuring the largest rows in %s (the destination accepts smaller packets than the source; up to %s)…\n",
+		strings.Join(tables, ", "), rowMeasureTimeout)
+	mctx, cancel := context.WithTimeout(ctx, rowMeasureTimeout)
+	defer cancel()
+	_, conn, err := e.open(mctx, srcName)
+	if err == nil {
+		defer conn.Close()
+		in.LargestRow, err = conn.LargestRow(mctx, src.LargeObjects)
+	}
+	if err != nil {
+		in.LargestRow = nil
+		in.RowMeasureError = err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			in.RowMeasureError = "it took longer than " + rowMeasureTimeout.String()
+		}
+	}
+	return in
 }
 
 // inspectPair inspects two connections in parallel.

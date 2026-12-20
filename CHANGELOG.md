@@ -2,7 +2,21 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F22) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: MariaDB → MySQL 8 (`fix/sql-mode-mysql8`)
+## Unreleased: exact row-size check (`feat/exact-row-size`)
+
+**Before:** `plan` judged `max_allowed_packet` from server settings alone: "may hold rows that will not fit". The migration then failed halfway through the restore, leaving a partial copy.
+
+**Now:**
+- **`plan` measures the largest row** when the destination's limit is smaller than the source's and large columns exist. It counts each value quoted and escaped exactly as the dump will write it. A row that can't fit is a **blocker**, with the table, the sizes and a value to set. A row that fits is a note. The measurement is limited to a minute; if it doesn't finish, the old warning is shown with the reason.
+- **The server checks again, exactly,** after the dump and before the restore: MyDumper's recorded `max-statement-size` against the destination's limit. If it doesn't fit, the migration stops with **nothing written to the destination**.
+
+- Lab: `lab.sh sql` passes the password through `MYSQL_PWD`, so the MySQL client no longer warns about it.
+
+**Found in the lab** (SP-08 finding 19): a 6.0 MB file becomes a 10.8 MB statement once escaped, so raw sizes would mislead. MyDumper's `max-statement-size` is the exact threshold: a limit 1 KiB below it failed, 1 KiB above it succeeded.
+
+**Verified:** 4 MB limit → `plan` blocks (10.9 MiB vs 4.0 MiB) and `migrate` refuses. Runner run directly against the 4 MB server → refused after the dump, destination untouched (0 tables). 12 MB limit → measured, "fits", completed, oracle IDENTICAL. After `fix-packet` → no measurement needed, completed, IDENTICAL. MariaDB route unchanged, IDENTICAL. An integration test checks the estimate is never below the real escaped size, for data full of bytes that need escaping.
+
+## MariaDB → MySQL 8 (PR #4)
 
 **Before:** `tug migrate` refused any migration into MySQL 8 whose source `sql_mode` contained values MySQL 8 removed (F18). That covers almost every cPanel/MariaDB → MySQL 8 move.
 

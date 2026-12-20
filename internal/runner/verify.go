@@ -171,6 +171,18 @@ func count(ctx context.Context, c *mysql.Conn, db, table string) (int64, error) 
 	return n, nil
 }
 
+// DestinationPacket returns the destination's max_allowed_packet.
+func DestinationPacket(ctx context.Context, j *Job, sec Secrets) (int64, error) {
+	dst, err := mysql.Open(ctx, endpointConn("destination", j.Destination), mysql.Secrets{Password: sec.DestinationPassword})
+	if err != nil {
+		return 0, fmt.Errorf("connect to destination: %w", err)
+	}
+	defer dst.Close()
+	var n int64
+	err = dst.DB.QueryRowContext(ctx, "SELECT @@GLOBAL.max_allowed_packet").Scan(&n)
+	return n, err
+}
+
 // CheckReach connects to both databases from the runner host before anything
 // runs. The laptop reaching a database proves nothing about the server (F10):
 // cPanel's Remote MySQL allowlist and firewalls are per client address.

@@ -179,6 +179,18 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 		}
 		return "", err
 	}
+	// The exact packet check (F7): fail here, before anything is written to
+	// the destination, rather than halfway through the restore.
+	if stmt, ok := DumpMaxStatement(dump); ok {
+		packet, err := DestinationPacket(ctx, &r.job, r.secrets)
+		if err != nil {
+			return "", err
+		}
+		if stmt > packet {
+			return "", fmt.Errorf("the largest statement in the dump is %s but the destination accepts at most %s (max_allowed_packet, F7). Nothing was written to the destination. Raise it (SET GLOBAL max_allowed_packet = %d; and in my.cnf), then run the migration again",
+				human(stmt), human(packet), packetFor(stmt))
+		}
+	}
 	var rows int64
 	for _, n := range dumped {
 		rows += n
@@ -373,6 +385,16 @@ func describeFailure(v *Verify) string {
 		parts = append(parts, fmt.Sprintf("objects owned by missing account(s) %s will fail when used", strings.Join(v.MissingDefiners, ", ")))
 	}
 	return "verification failed: " + strings.Join(parts, "; ")
+}
+
+// packetFor is a comfortable max_allowed_packet for a statement of n bytes:
+// the next power-of-two MiB, at least 64 MiB.
+func packetFor(n int64) int64 {
+	s := int64(64 << 20)
+	for s < n {
+		s *= 2
+	}
+	return s
 }
 
 func dirSize(dir string) int64 {

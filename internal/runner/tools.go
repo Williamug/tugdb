@@ -197,6 +197,23 @@ func DumpRows(dir string) (map[string]int64, error) {
 	return rows, sc.Err()
 }
 
+// DumpMaxStatement reads the size of the largest statement MyDumper wrote
+// ("max-statement-size = N" in the metadata file). Measured in the lab, a
+// destination accepts the dump exactly when its max_allowed_packet is at
+// least this (F7).
+func DumpMaxStatement(dir string) (int64, bool) {
+	line, err := firstMatch(filepath.Join(dir, "metadata"), "max-statement-size")
+	if err != nil || line == "" {
+		return 0, false
+	}
+	_, v, ok := strings.Cut(line, "=")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	return n, err == nil
+}
+
 // CompareDumpRows checks that the dump holds exactly the source's rows. A
 // stopped MyDumper still writes metadata and exits cleanly, so this is the
 // evidence that the dump is complete (F20).

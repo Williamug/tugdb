@@ -31,6 +31,7 @@
 | 16 | **MyDumper writes its own session `sql_mode` into the dump**, so `[mydumper_session_variables] SQL_MODE='…'` in its option file produces a clean dump. | How TugDB fixes F18: no rewriting, no extra disk. |
 | 17 | **MyLoader reports a too-large row as `Lost connection error`.** The real cause (`max_allowed_packet`) is only in an earlier WARNING line. | The runner searches the whole log and explains known causes (F7, F18, F6) in plain words. |
 | 18 | **A crashed MyLoader leaves temporary folders and named pipes in `/tmp`.** | The tools' temp folder is the migration's run folder; it's removed after success and kept with a failed run. |
+| 19 | **Raw sizes mislead: a 6.0 MB blob became a 10.8 MB INSERT** once escaped (`LENGTH(QUOTE())` 11,324,621; MyDumper's `max-statement-size` 11,324,686). **That metadata value is the exact threshold:** a `max_allowed_packet` 1 KiB below it failed, 1 KiB above it succeeded. | `plan` measures quoted and escaped lengths (an upper estimate, 64 KiB margin), and the runner compares `max-statement-size` with the destination before restoring (F7). |
 
 ## Still to test
 

@@ -93,10 +93,11 @@ sql() {
   local server="${1:?usage: lab.sh sql src-cpanel|dst-mariadb|dst-mysql [query]}" client=mariadb
   shift
   case "$server" in dst-mysql|src-mysql) client=mysql ;; esac
+  # The password goes in MYSQL_PWD, so the client doesn't warn about it.
   if [ $# -eq 0 ]; then
-    "${COMPOSE[@]}" exec "$server" "$client" -uroot -proot-pass acct_shop
+    "${COMPOSE[@]}" exec -e MYSQL_PWD=root-pass "$server" "$client" -uroot acct_shop
   else
-    "${COMPOSE[@]}" exec -T "$server" "$client" -uroot -proot-pass --table acct_shop -e "$*"
+    "${COMPOSE[@]}" exec -T -e MYSQL_PWD=root-pass "$server" "$client" -uroot --table acct_shop -e "$*"
   fi
 }
 

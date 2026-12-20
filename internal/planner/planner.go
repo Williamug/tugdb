@@ -65,6 +65,10 @@ type Input struct {
 	Source      *database.Inventory
 	Destination *database.Inventory
 	Tools       engines.Toolset
+	// LargestRow is the measured largest source row (see NeedsRowMeasurement),
+	// or nil when it was not measured; RowMeasureError then says why.
+	LargestRow      *database.RowSize
+	RowMeasureError string
 }
 
 // Assess runs every rule and picks a strategy.
@@ -324,17 +328,53 @@ func checkDefiners(in Input, a *Assessment) {
 
 // checkPacketSize catches rows that may exceed the destination's max_allowed_packet (F7).
 func checkPacketSize(in Input, a *Assessment) {
-	s, d := in.Source, in.Destination
-	if s.LargeObjectColumns == 0 || d.MaxAllowedPacket == 0 || s.MaxAllowedPacket == 0 {
+	if !NeedsRowMeasurement(in.Source, in.Destination) {
 		return
 	}
-	if d.MaxAllowedPacket < s.MaxAllowedPacket {
-		a.add(Warning, "settings.max_allowed_packet",
-			fmt.Sprintf("Destination max_allowed_packet (%s) is smaller than the source's (%s), and %d large BLOB/TEXT/JSON column(s) may hold rows that will not fit.",
-				mib(d.MaxAllowedPacket), mib(s.MaxAllowedPacket), s.LargeObjectColumns),
-			fmt.Sprintf("Raise max_allowed_packet on the destination to at least %s (SET GLOBAL max_allowed_packet, and in my.cnf).", mib(s.MaxAllowedPacket)))
+	d := in.Destination
+	if r := in.LargestRow; r != nil {
+		if r.StatementBytes > d.MaxAllowedPacket {
+			a.add(Blocker, "settings.max_allowed_packet",
+				fmt.Sprintf("The largest row (in table %s) becomes a statement of about %s in the dump, but the destination accepts at most %s (max_allowed_packet). The restore would fail.",
+					r.Table, mibf(r.StatementBytes), mibf(d.MaxAllowedPacket)),
+				fmt.Sprintf("On the destination: SET GLOBAL max_allowed_packet = %d; and max_allowed_packet = %dM in my.cnf so it survives a restart. Then plan again.",
+					suggestedPacket(r.StatementBytes), suggestedPacket(r.StatementBytes)>>20))
+			return
+		}
+		a.add(Info, "settings.max_allowed_packet_ok",
+			fmt.Sprintf("The destination's max_allowed_packet (%s) is smaller than the source's, but the largest row (in table %s, about %s as a statement) fits.",
+				mibf(d.MaxAllowedPacket), r.Table, mibf(r.StatementBytes)), "")
+		return
 	}
+	why := ""
+	if in.RowMeasureError != "" {
+		why = " (Measuring the largest row failed: " + in.RowMeasureError + ".)"
+	}
+	a.add(Warning, "settings.max_allowed_packet",
+		fmt.Sprintf("Destination max_allowed_packet (%s) is smaller than the source's (%s), and %d large BLOB/TEXT/JSON column(s) may hold rows that will not fit.%s The runner checks exactly after the dump, before writing to the destination.",
+			mib(d.MaxAllowedPacket), mib(in.Source.MaxAllowedPacket), in.Source.LargeObjectColumns, why),
+		fmt.Sprintf("Raise max_allowed_packet on the destination to at least %s (SET GLOBAL max_allowed_packet, and in my.cnf).", mib(in.Source.MaxAllowedPacket)))
 }
+
+// NeedsRowMeasurement reports whether the largest source row should be
+// measured: only when the destination accepts smaller packets than the
+// source and the source has columns that can hold large values (F7).
+func NeedsRowMeasurement(src, dst *database.Inventory) bool {
+	return src.LargeObjectColumns > 0 && dst.MaxAllowedPacket > 0 && src.MaxAllowedPacket > 0 &&
+		dst.MaxAllowedPacket < src.MaxAllowedPacket
+}
+
+// suggestedPacket is a comfortable max_allowed_packet for a statement of n
+// bytes: the next power-of-two MiB, at least 64 MiB (MySQL 8's default).
+func suggestedPacket(n int64) int64 {
+	s := int64(64 << 20)
+	for s < n {
+		s *= 2
+	}
+	return s
+}
+
+func mibf(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 
 // checkHiddenRoutines: routines whose body the source user cannot read would be
 // exported as broken statements and lost (F17, found in the lab: MyDumper

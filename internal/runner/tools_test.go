@@ -160,6 +160,20 @@ func TestDumpRows(t *testing.T) {
 	}
 }
 
+func TestDumpMaxStatement(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := DumpMaxStatement(dir); ok {
+		t.Error("no metadata, yet a size was read")
+	}
+	os.WriteFile(filepath.Join(dir, "metadata"), []byte("[config]\nquote-character = BACKTICK\n# Finished dump at: x\nmax-statement-size = 11324686\nnum-sequences = 0\n"), 0o600)
+	if n, ok := DumpMaxStatement(dir); !ok || n != 11324686 {
+		t.Errorf("DumpMaxStatement = %d, %v; want 11324686 (from the lab dump)", n, ok)
+	}
+	if got := packetFor(11324686); got != 64<<20 {
+		t.Errorf("packetFor = %d", got)
+	}
+}
+
 func TestJobValidate(t *testing.T) {
 	if err := testJob().Validate(); err != nil {
 		t.Fatalf("valid job rejected: %v", err)
