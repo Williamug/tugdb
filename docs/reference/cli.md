@@ -19,7 +19,7 @@ tug [global flags] <command> [arguments] [flags]
 |---|---|
 | 0 | Success |
 | 1 | Error |
-| 2 | `plan`: the migration has blockers |
+| 2 | `plan` or `migrate`: the plan has blockers |
 
 ---
 
@@ -140,6 +140,52 @@ When privileges may come from an active role, privilege blockers are downgraded 
   "source_tables": 10
 }
 ```
+
+## `tug migrate <source> <destination>`
+
+Plans, asks, then copies the source database to the destination through a runner on a server ([how it works](runner.md)). The source is only read.
+
+| Flag | Description |
+|---|---|
+| `-y`, `--yes` | Don't ask for confirmation (required without a terminal). |
+| `--overwrite` | Replace tables that already exist on the destination. Required when it isn't empty. Other tables are left alone. |
+| `--definers reown\|keep` | Owners of views, triggers and routines. `reown`: the destination user owns them. `keep`: as on the source (those accounts must exist). Required when the plan reports `objects.definer_missing`. |
+| `--workers <n>` | Parallel threads for MyDumper and MyLoader. Default: from the plan. |
+| `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) |
+| `--detach` | Start and return without following progress. |
+
+Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.
+
+Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; owners are missing and `--definers` isn't given; or the source `sql_mode` has values MySQL 8 removed and the destination is MySQL 8.
+
+Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped.
+
+Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
+
+---
+
+## `tug status [migration-id]`
+
+Without an id: lists migrations started from this computer, with the status last seen. With an id: connects to the server and shows the stages and result.
+
+| Flag | Description |
+|---|---|
+| `-f`, `--follow` | Keep following until the migration finishes (Ctrl-C detaches). |
+
+With `--json` and an id, prints the runner's state file.
+
+---
+
+## `tug logs <migration-id>`
+
+Prints the runner's log from the server.
+
+| Flag | Description |
+|---|---|
+| `-f`, `--follow` | Keep streaming. |
+| `--tool extract\|restore` | Show MyDumper's or MyLoader's own output instead. |
+
+---
 
 ## Environment variables
 

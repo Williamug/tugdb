@@ -8,9 +8,10 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 
 | If you want to… | Read |
 |---|---|
-| Install TugDB and check a migration | [Getting started](guides/getting-started.md) |
+| Install TugDB and run a migration | [Getting started](guides/getting-started.md) |
 | See it working, step by step, on your laptop | [The lab demo](guides/lab-demo.md) |
 | Look up a command or flag | [CLI reference](reference/cli.md) |
+| Understand what runs on the server | [How the runner works](reference/runner.md) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) |
 
 ## Building TugDB
@@ -45,6 +46,6 @@ Decision records override the original spec where they differ.
 |---|---|---|
 | 0 | Research spikes (SP-01 … SP-10) | SP-08 first pass done |
 | 1 | CLI foundation: connections, inspect, plan | ✅ Done |
-| 2 | Logical migration through the runner | Next |
-| 3 | Resume, verification, reports | Planned |
+| 2 | Logical migration through the runner | ✅ Done (quick verification) |
+| 3 | Resume, checksum verification, reports | Next |
 | 4+ | Performance, live migration, dashboard, PostgreSQL | Only if users ask (ADR 0002) |

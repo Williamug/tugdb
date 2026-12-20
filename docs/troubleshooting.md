@@ -13,6 +13,15 @@
 | `write credential store …` | No keychain on this machine (common on headless Linux). | Set `TUGDB_<NAME>_PASSWORD` instead. |
 | `connection "x" already exists` | A connection with that name exists. | `tug connection remove x`, then add it again. |
 | `plan` exits with code 2 | The plan found blockers. | Read the Blockers section; each one has a fix (→). |
+| `the destination database already has tables: pass --overwrite` | The destination isn't empty. | Check it's the right database, then add `--overwrite`. |
+| `… owned by accounts missing on the destination. Choose: --definers …` | Views, triggers or routines belong to a user that doesn't exist there. | `--definers reown` in almost every case. |
+| `neither connection uses SSH` | The runner needs a server to run on. | Re-add the destination with `--ssh-host`. |
+| `no runner binary for linux/amd64` | `tug-linux-amd64` isn't next to `tug`. | `make build`, and keep the files together. |
+| `mydumper is not installed on this server` / `is too old` | The server lacks MyDumper 1.0+. | Install the official release `.deb`/`.rpm` from github.com/mydumper/mydumper/releases. |
+| `the source database … is not reachable from this server` | The server can't connect, though your computer may. | On cPanel: *Remote MySQL* → add the server's IP. Otherwise check firewalls and the user's allowed host. |
+| `the dump is incomplete or the source changed during the copy` | MyDumper stopped early, or rows were written during a lock-free copy. | See `tug logs <id> --tool extract`. Without RELOAD, stop the application's writes and run again. |
+| `verification failed: …` | The restore doesn't match the source. | The message lists the difference; `tug logs <id> --tool restore` shows MyLoader's errors. Fix, then rerun with `--overwrite`. |
+| `the runner process stopped unexpectedly` | The server rebooted or the process was killed. | Run the migration again with `--overwrite` (resume arrives in Phase 3). |
 
 ## Test lab
 

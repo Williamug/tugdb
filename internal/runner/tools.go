@@ -1,0 +1,232 @@
+package runner
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// MinMyDumper is the oldest MyDumper TugDB drives. Older releases use other
+// flag names (e.g. --overwrite-tables, renamed --drop-table in 1.0; SP-08 #7).
+var MinMyDumper = [3]int{1, 0, 0}
+
+var toolVersionRe = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)
+
+// ParseToolVersion reads "mydumper v1.0.19-1, built against …".
+func ParseToolVersion(out string) ([3]int, bool) {
+	m := toolVersionRe.FindStringSubmatch(out)
+	if m == nil {
+		return [3]int{}, false
+	}
+	var v [3]int
+	for i := range v {
+		v[i], _ = strconv.Atoi(m[i+1])
+	}
+	return v, true
+}
+
+// AtLeast reports whether v >= min.
+func AtLeast(v, min [3]int) bool {
+	for i := range v {
+		if v[i] != min[i] {
+			return v[i] > min[i]
+		}
+	}
+	return true
+}
+
+// DefaultsFile renders a MySQL option file for one tool. Credentials go here,
+// never on a command line, where they would show in `ps` (spec §23).
+func DefaultsFile(group string, e Endpoint, password string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%s]\n", group)
+	fmt.Fprintf(&b, "host=%s\nport=%d\nuser=%s\n", e.Host, e.Port, e.User)
+	if password != "" {
+		fmt.Fprintf(&b, "password=%s\n", optionValue(password))
+	}
+	if mode := sslMode(e.TLS); mode != "" {
+		fmt.Fprintf(&b, "ssl-mode=%s\n", mode)
+	}
+	return b.String()
+}
+
+// optionValue quotes a value for a MySQL option file when needed.
+func optionValue(v string) string {
+	if strings.ContainsAny(v, " #;\"'\\\t") {
+		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
+	}
+	return v
+}
+
+func sslMode(tls string) string {
+	switch tls {
+	case "disabled":
+		return "DISABLED"
+	case "required":
+		return "VERIFY_IDENTITY"
+	case "skip-verify":
+		return "REQUIRED"
+	case "preferred":
+		return "PREFERRED"
+	}
+	return ""
+}
+
+// MyDumperArgs builds the extraction command. Triggers, routines and events
+// are always included: MyDumper skips them by default (F19).
+func MyDumperArgs(j *Job, defaultsFile, outDir string) []string {
+	return []string{
+		"--defaults-file", defaultsFile,
+		"--database", j.Source.Database,
+		"--outputdir", outDir,
+		"--threads", strconv.Itoa(j.Workers),
+		// Split data files by size, not --rows: --rows splits integer keys by
+		// value range, which explodes into millions of empty chunks on sparse
+		// keys (e.g. Snowflake or hashed ids) and never finishes (F22).
+		"--chunk-filesize", "64",
+		"--compress", "ZSTD",
+		"--triggers", "--routines", "--events",
+		"--sync-thread-lock-mode", j.LockMode,
+		"--verbose", "2",
+	}
+}
+
+// MyLoaderArgs builds the restore command.
+func MyLoaderArgs(j *Job, defaultsFile, dumpDir string) []string {
+	args := []string{
+		"--defaults-file", defaultsFile,
+		"--directory", dumpDir,
+		"--database", j.Destination.Database,
+		"--threads", strconv.Itoa(j.Workers),
+		"--verbose", "2",
+	}
+	if j.Overwrite {
+		args = append(args, "--drop-table=DROP")
+	}
+	if j.Definers == DefinersReown {
+		args = append(args, "--skip-definer")
+	}
+	return args
+}
+
+// CheckToolOutput decides whether a MyDumper/MyLoader run succeeded. Exit codes
+// alone are not trusted (F20): MyDumper exits 1 on harmless warnings with a
+// complete dump, so a CRITICAL line is what marks a real failure.
+func CheckToolOutput(exitCode int, logPath string) error {
+	critical, err := firstMatch(logPath, "CRITICAL")
+	if err != nil {
+		return err
+	}
+	if critical != "" {
+		return fmt.Errorf("tool reported a critical error: %s", critical)
+	}
+	if exitCode != 0 && exitCode != 1 {
+		return fmt.Errorf("tool exited with code %d", exitCode)
+	}
+	return nil
+}
+
+// CheckDump verifies the dump folder against what the source should contain.
+func CheckDump(j *Job, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, "metadata")); err != nil {
+		return errors.New("dump has no metadata file: the extraction did not finish")
+	}
+	var missing []string
+	for _, t := range j.SourceTables {
+		pattern := filepath.Join(dir, j.Source.Database+"."+t+"-schema.sql*")
+		if m, _ := filepath.Glob(pattern); len(m) == 0 {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("dump is missing table(s): %s", strings.Join(missing, ", "))
+	}
+	if j.HasRoutines || j.HasTriggers {
+		var found []string
+		for _, kind := range []string{"-schema-post.sql*", "-schema-triggers.sql*"} {
+			m, _ := filepath.Glob(filepath.Join(dir, "*"+kind))
+			found = append(found, m...)
+		}
+		if len(found) == 0 {
+			return errors.New("source has routines or triggers but the dump contains none")
+		}
+	}
+	return nil
+}
+
+// DumpRows reads the row count MyDumper recorded for each table in the
+// metadata file ("[`db`.`table`]" sections with "rows = N").
+func DumpRows(dir string) (map[string]int64, error) {
+	f, err := os.Open(filepath.Join(dir, "metadata"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	rows := map[string]int64{}
+	section := regexp.MustCompile("^\\[`[^`]+`\\.`(.+)`\\]$")
+	table := ""
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if m := section.FindStringSubmatch(line); m != nil {
+			table = m[1]
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			table = ""
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok && table != "" && strings.TrimSpace(k) == "rows" {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("metadata: bad row count for %s: %q", table, v)
+			}
+			rows[table] = n
+		}
+	}
+	return rows, sc.Err()
+}
+
+// CompareDumpRows checks that the dump holds exactly the source's rows. A
+// stopped MyDumper still writes metadata and exits cleanly, so this is the
+// evidence that the dump is complete (F20).
+func CompareDumpRows(dump, source map[string]int64) error {
+	var bad []string
+	for t, want := range source {
+		got, ok := dump[t]
+		switch {
+		case !ok:
+			bad = append(bad, fmt.Sprintf("%s: not in dump metadata", t))
+		case got != want:
+			bad = append(bad, fmt.Sprintf("%s: %d rows in dump, %d on source", t, got, want))
+		}
+	}
+	if len(bad) > 0 {
+		slices.Sort(bad)
+		return fmt.Errorf("the dump is incomplete or the source changed during the copy: %s", strings.Join(bad, "; "))
+	}
+	return nil
+}
+
+// firstMatch returns the first line of a text file containing needle.
+func firstMatch(path, needle string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		if line := sc.Text(); strings.Contains(line, needle) {
+			return strings.TrimSpace(line), nil
+		}
+	}
+	return "", sc.Err()
+}
