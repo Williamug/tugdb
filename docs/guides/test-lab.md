@@ -106,7 +106,7 @@ Objects: a view, a trigger, a procedure and a function, all with `DEFINER = acct
 
 How it works:
 1. It reads every row of every table on both sides, with the same session settings (UTC time zone).
-2. It hashes each row from a canonical encoding of its values: NULL is distinct from an empty string; JSON is compared by meaning (key order and number formatting ignored); floats are compared by value.
+2. It hashes each row from a canonical encoding of its values: NULL is distinct from an empty string; JSON is compared by meaning (key order and number formatting ignored); floats are compared by value, as the server sends them over the text protocol: a FLOAT to 6 significant digits, the precision a logical copy keeps (F30), and a DOUBLE exactly.
 3. It sorts the row hashes, so row order and collations don't matter and duplicate rows still count, then compares one digest per table.
 4. It compares the lists of views, triggers, procedures, functions and foreign keys.
 

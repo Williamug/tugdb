@@ -212,6 +212,11 @@ func (s side) jsonColumns() []string {
 
 // digest returns the row count and an order-independent digest of the table.
 func (s side) digest(table string, jsonCols []string) (int, string, error) {
+	// The text protocol, like a logical dump: a FLOAT arrives as the server
+	// prints it, rounded to 6 significant digits, which is the precision a
+	// logical copy keeps (F30). Reading with the binary protocol (a query
+	// parameter) gives its raw 4 bytes instead, and then every migrated FLOAT
+	// with more digits differs.
 	rows, err := s.db.Query("SELECT * FROM `" + strings.ReplaceAll(table, "`", "``") + "`")
 	if err != nil {
 		return 0, "", err

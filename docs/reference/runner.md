@@ -68,11 +68,12 @@ Exit codes alone are never trusted (F20). In the lab, a MyDumper stopped mid-run
 
 Each server hashes its own rows, so the data isn't copied again for checking. Only a count and two sums per table cross the network.
 
-1. **Each column is rendered the same way on MariaDB and MySQL** (measured in the lab across MariaDB 10.6, 11.4 and MySQL 8.4):
+1. **Each column is rendered the same way on MariaDB and MySQL** (measured in the lab across MariaDB 10.6, 11.4 and MySQL 8.0, 8.4):
 
    | Column type | Rendered as |
    |---|---|
-   | integers, `DECIMAL`, `FLOAT`, `DOUBLE`, dates, times, `YEAR` | `CAST(c AS CHAR)` (not `DECIMAL`: `CAST(float AS DECIMAL)` differs between servers) |
+   | integers, `DECIMAL`, dates, times, `YEAR` | `CAST(c AS CHAR)` |
+   | `FLOAT`, `DOUBLE` | `CAST(c AS CHAR)` with any e-notation written out in full. Both servers print the same digits, but MySQL switches to e-notation for small values sooner: `3.15781e-6` on MySQL is `0.00000315781` on MariaDB. Not `DECIMAL`: `CAST(float AS DECIMAL)` differs between servers. Not a binary decomposition: MariaDB's `LOG2(2^29)` is `29.000000000000004`. |
    | `BIT` | its number |
    | MySQL `JSON` | `MD5` of its text (the same text a dump writes, and that MariaDB stores as `LONGTEXT`) |
    | text, binary, `ENUM`, `SET`, spatial | `MD5` of the stored bytes. Never converted, so a character-set change shows as a difference (F14). |
@@ -84,6 +85,8 @@ Each server hashes its own rows, so the data isn't copied again for checking. On
 5. **When a table differs** and has a single integer primary key, it is split into 64 key ranges, each checksummed on both sides. The result names up to five differing ranges (`id 1–16`).
 
 Columns that exist on only one side are reported as such, without a content comparison.
+
+**Precision of approximate numbers.** A `DOUBLE`'s text is exact: it reads back to the stored value (in the lab, every DOUBLE of 27,156 test rows, including every power of two and its neighbours). A `FLOAT` is printed rounded to **6 significant digits** on both servers, and that text is all a logical dump carries, so a copy keeps a FLOAT to 6 digits and the bits beyond them change: in the lab, 4,788 of the 5,000 `orders.ratio` values. Verification therefore compares FLOAT at those 6 digits, and `plan` warns about every FLOAT column (F30). A change within the 6 digits, or of the sign, is caught; one beyond them is not.
 
 Besides rows, verification compares each trigger's, routine's and event's `sql_mode` (F27), ignoring order and the values MySQL 8 removed without effect.
 

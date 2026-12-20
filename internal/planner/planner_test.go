@@ -312,3 +312,15 @@ func TestCollationConversion(t *testing.T) {
 		t.Fatalf("expected a plain blocker, got %+v", a.Findings)
 	}
 }
+
+func TestFloatPrecisionWarns(t *testing.T) {
+	src := baseSource()
+	if hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "data.float_precision") != nil {
+		t.Error("warned without FLOAT columns")
+	}
+	src.FloatColumns = []string{"orders.ratio"}
+	f := hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "data.float_precision")
+	if f == nil || f.Severity != Warning || !strings.Contains(f.Message, "orders.ratio") {
+		t.Fatalf("expected a warning naming orders.ratio, got %+v", f)
+	}
+}

@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -9,7 +11,7 @@ import (
 func TestColumnExpr(t *testing.T) {
 	cases := map[string]string{
 		"int":       "IFNULL(CAST(`c` AS CHAR), '~')",
-		"double":    "IFNULL(CAST(`c` AS CHAR), '~')",
+		"decimal":   "IFNULL(CAST(`c` AS CHAR), '~')",
 		"timestamp": "IFNULL(CAST(`c` AS CHAR), '~')",
 		"bit":       "IFNULL(CAST(`c`+0 AS CHAR), '~')",
 		"json":      "IFNULL(MD5(CAST(`c` AS CHAR)), '~')",
@@ -21,6 +23,11 @@ func TestColumnExpr(t *testing.T) {
 	for typ, want := range cases {
 		if got := columnExpr(column{Name: "c", DataType: typ}); got != want {
 			t.Errorf("%s: got %s, want %s", typ, got, want)
+		}
+	}
+	for _, typ := range []string{"float", "double", "REAL"} {
+		if got, want := columnExpr(column{Name: "c", DataType: typ}), "IFNULL("+plainDecimal("CAST(`c` AS CHAR)")+", '~')"; got != want {
+			t.Errorf("%s: got %s, want the plain decimal form", typ, got)
 		}
 	}
 	if got := columnExpr(column{Name: "we`ird", DataType: "INT"}); !strings.Contains(got, "`we``ird`") {
@@ -110,5 +117,26 @@ func TestIndexDiff(t *testing.T) {
 	}
 	if p := (TableCheck{Name: "orders", Destination: true, ForeignKeys: "foreign keys missing on the destination: fk"}).Problem(); !strings.Contains(p, "fk") {
 		t.Errorf("a missing foreign key is not a problem: %q", p)
+	}
+}
+
+// plainDecimal was run on MariaDB 10.6, 11.4 and MySQL 8.0, 8.4 over 27,156
+// FLOAT and DOUBLE values (see CHANGELOG); this checks its shape, and prints
+// it for the lab with TUGDB_PRINT_SQL=1.
+func TestPlainDecimal(t *testing.T) {
+	e := plainDecimal("x")
+	if os.Getenv("TUGDB_PRINT_SQL") != "" {
+		fmt.Println(plainDecimal("CAST(`c` AS CHAR)"))
+	}
+	if !strings.HasPrefix(e, "IF(LOCATE('e',x)=0,x,") {
+		t.Errorf("values without an e must pass through unchanged: %s", e)
+	}
+	for _, part := range []string{"REPEAT('0',-", "CONCAT('0.',", "SUBSTRING_INDEX(TRIM(LEADING '-' FROM x),'e',-1)"} {
+		if !strings.Contains(e, part) {
+			t.Errorf("missing %q in %s", part, e)
+		}
+	}
+	if strings.Count(e, "(") != strings.Count(e, ")") {
+		t.Errorf("unbalanced parentheses: %s", e)
 	}
 }

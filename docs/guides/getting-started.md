@@ -104,6 +104,7 @@ What `plan` checks today:
 - objects owned by accounts that don't exist on the destination;
 - `max_allowed_packet` too small for large rows;
 - `sql_mode` values the destination no longer accepts;
+- `FLOAT` columns, which every logical copy keeps to 6 significant digits;
 - MyISAM tables (no consistent snapshot) and tables without keys (no resumable chunks);
 - shared-hosting limits (no RELOAD privilege) and live-migration readiness.
 

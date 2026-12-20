@@ -41,8 +41,36 @@ type column struct {
 // renderers by information_schema DATA_TYPE.
 var asText = []string{
 	"tinyint", "smallint", "mediumint", "int", "integer", "bigint",
-	"decimal", "numeric", "float", "double", "real",
+	"decimal", "numeric",
 	"date", "datetime", "timestamp", "time", "year",
+}
+
+// approximate lists FLOAT and DOUBLE. Both servers print them with the same
+// shortest digits, but MySQL switches to e-notation for small values sooner:
+// 3.15781e-6 on MySQL is 0.00000315781 on MariaDB (lab, MariaDB 10.6/11.4 and
+// MySQL 8.0/8.4: 470 of 20,032 FLOAT and 296 DOUBLE values). plainDecimal
+// writes every e-notation value out in full, so both servers give one text.
+//
+// The text of a DOUBLE is exact: it reads back to the stored value (lab: every
+// DOUBLE in 27,156 test rows, every power of two and its neighbours included). A FLOAT is printed rounded
+// to 6 significant digits, so it is compared at 6 digits: that text is all a
+// logical dump (MyDumper, mysqldump) carries, so the copy keeps exactly those
+// 6 digits and its last bits change (lab: 4,788 of 5,000 values). The plan
+// warns about it (F30).
+var approximate = []string{"float", "double", "real"}
+
+// plainDecimal writes a number the server printed in e-notation (one digit
+// before the point: 3.15781e-6, 1e15) as a plain decimal, the way the server writes the others: 3.15781e-6 becomes
+// 0.00000315781, 1e15 becomes 1000000000000000. Values without an e pass
+// through unchanged, so the rewriting only costs where it is needed.
+func plainDecimal(t string) string {
+	u := "TRIM(LEADING '-' FROM " + t + ")"
+	digits := "REPLACE(SUBSTRING_INDEX(" + u + ",'e',1),'.','')"
+	point := "(CAST(SUBSTRING_INDEX(" + u + ",'e',-1) AS SIGNED)+1)" // digits before the point
+	return "IF(LOCATE('e'," + t + ")=0," + t + ",CONCAT(IF(LEFT(" + t + ",1)='-','-',''),CASE" +
+		" WHEN " + point + "<=0 THEN CONCAT('0.',REPEAT('0',-" + point + ")," + digits + ")" +
+		" WHEN " + point + ">=LENGTH(" + digits + ") THEN CONCAT(" + digits + ",REPEAT('0'," + point + "-LENGTH(" + digits + ")))" +
+		" ELSE CONCAT(LEFT(" + digits + "," + point + "),'.',SUBSTRING(" + digits + "," + point + "+1)) END))"
 }
 
 // columnExpr renders one column for the row hash.
@@ -53,6 +81,8 @@ func columnExpr(c column) string {
 	switch {
 	case slices.Contains(asText, t):
 		e = "CAST(" + q + " AS CHAR)"
+	case slices.Contains(approximate, t):
+		e = plainDecimal("CAST(" + q + " AS CHAR)")
 	case t == "bit":
 		e = "CAST(" + q + "+0 AS CHAR)"
 	case t == "json":
