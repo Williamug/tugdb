@@ -65,7 +65,13 @@ type TableCheck struct {
 	Ranges []string `json:"differing_ranges,omitempty"`
 	// Columns describes column differences that make the content incomparable.
 	Columns string `json:"columns,omitempty"`
-	Match   bool   `json:"match"`
+	// Indexes describes index differences: a restore stopped after a table's
+	// rows but before its secondary indexes leaves identical content (F12).
+	Indexes string `json:"indexes,omitempty"`
+	// ForeignKeys describes foreign key differences: MyLoader adds them last,
+	// so an interrupted restore can leave a complete table without them.
+	ForeignKeys string `json:"foreign_keys,omitempty"`
+	Match       bool   `json:"match"`
 }
 
 // ObjectCheck compares the names of one kind of object.
@@ -321,6 +327,8 @@ func (t TableCheck) Problem() string {
 		return fmt.Sprintf("table %s: %d rows on source, %d on destination", t.Name, t.SourceRows, t.DestRows)
 	case t.Columns != "":
 		return fmt.Sprintf("table %s: %s", t.Name, t.Columns)
+	case t.Indexes != "" || t.ForeignKeys != "":
+		return fmt.Sprintf("table %s: %s", t.Name, strings.Trim(t.Indexes+"; "+t.ForeignKeys, "; "))
 	case t.Content == "different" && len(t.Ranges) > 0:
 		return fmt.Sprintf("table %s: same number of rows, but content differs in %s", t.Name, strings.Join(t.Ranges, ", "))
 	case t.Content == "different":

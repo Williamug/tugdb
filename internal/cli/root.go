@@ -103,6 +103,7 @@ func newRoot(e *env) *cobra.Command {
 		newInspectCmd(e),
 		newPlanCmd(e),
 		newMigrateCmd(e),
+		newResumeCmd(e),
 		newVerifyCmd(e),
 		newStatusCmd(e),
 		newLogsCmd(e),

@@ -81,6 +81,11 @@ func main() {
 		{"procedures", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'"},
 		{"functions", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'FUNCTION'"},
 		{"foreign keys", "SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()"},
+		// Every index as one line built by the server: table.index, U(nique)
+		// or N, then its columns in order with prefix lengths.
+		{"indexes", `SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME, ' ', IF(MIN(NON_UNIQUE) = 0, 'U', 'N'), ' ',
+			GROUP_CONCAT(CONCAT(IFNULL(COLUMN_NAME, '?'), IFNULL(CONCAT('/', SUB_PART), '')) ORDER BY SEQ_IN_INDEX SEPARATOR ','))
+			FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() GROUP BY TABLE_NAME, INDEX_NAME`},
 	}
 	for _, o := range objects {
 		la, lb := A.list(o.query), B.list(o.query)
@@ -89,7 +94,7 @@ func main() {
 			continue
 		}
 		ok = false
-		fmt.Printf("%-13s DIFFER: A=%v B=%v\n", o.kind, la, lb)
+		fmt.Printf("%-13s DIFFER: only in A=%v only in B=%v\n", o.kind, minus(la, lb), minus(lb, la))
 	}
 
 	// The sql_mode a trigger or routine was created with changes how it
@@ -297,6 +302,17 @@ func normJSON(x any) any {
 		}
 	}
 	return x
+}
+
+// minus lists what a has and b doesn't.
+func minus(a, b []string) []string {
+	var out []string
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func union(a, b []string) []string {

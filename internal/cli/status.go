@@ -132,19 +132,23 @@ func newRunnerCmd(e *env) *cobra.Command {
 		Short:  "Server-side commands, started by migrate (not for direct use)",
 		Hidden: true,
 	}
-	var dir string
+	var (
+		dir    string
+		resume bool
+	)
 	run := &cobra.Command{
 		Use:         "run",
 		Short:       "Run the job in a run folder",
 		Annotations: map[string]string{"no-state": "true"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r := &runner.Runner{Dir: dir, Log: slog.New(slog.NewTextHandler(os.Stdout, nil))}
+			r := &runner.Runner{Dir: dir, Resume: resume, Log: slog.New(slog.NewTextHandler(os.Stdout, nil))}
 			return r.Run(cmd.Context())
 		},
 	}
 	run.Flags().StringVar(&dir, "dir", "", "run folder")
 	run.MarkFlagRequired("dir")
+	run.Flags().BoolVar(&resume, "resume", false, "continue the failed or interrupted migration in this folder")
 	cmd.AddCommand(run)
 	return cmd
 }
