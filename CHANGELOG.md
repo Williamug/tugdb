@@ -2,7 +2,15 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: resume (`feat/resume`)
+## Unreleased: try-it step 12 on one line (`docs/step12-one-line`)
+
+Found in the guided session: typed as two commands, the lab's two-second migration finished before `lab.sh crash-runner` started, which then waited a minute and reported "did not reach its restore".
+- **Guide:** step 12 now starts the migration and the crash on one line (`tug migrate … --overwrite --detach && lab.sh crash-runner`), and its command table matches.
+- **Helper:** `crash-runner` stops at once when the newest migration has already finished, and prints the one-line form.
+
+**Verified:** against a finished migration, it answered in 0.1 s with the advice. The one-line form crashed a running migration, and `tug resume` completed it (`orders` reloaded); oracle IDENTICAL. Lab reset.
+
+## Resume (PR #15)
 
 **Before:** a migration that failed or was interrupted (server reboot, out-of-memory kill, network loss) could only be started again from zero, with `--overwrite` (F12).
 

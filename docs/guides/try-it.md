@@ -391,25 +391,28 @@ This step also uses an ordinary database user on the destination, `app_user`, ra
 
 ## 12. The server crashes mid-restore: resume
 
-Servers reboot, run out of memory and lose their network. Without TugDB you'd start over from zero; worse, a half-loaded table looks fine at a glance. Start from a clean destination and run the migration in the background:
+Servers reboot, run out of memory and lose their network. Without TugDB you'd start over from zero; worse, a half-loaded table looks fine at a glance. Start from a clean lab:
 
 ```bash
 make lab-reset
 tests/lab/scripts/lab.sh fix-routines
-tug migrate cpanel vps-mariadb --definers reown --yes --detach
 ```
 
-Note the migration id it prints. Now pull the plug: this helper waits until the restore has started, then kills the runner and MyLoader at once (`kill -9`), as a power cut would:
+Now start the migration in the background and pull the plug. `crash-runner` waits until the restore has started, then kills the runner and MyLoader at once (`kill -9`), as a power cut would. The lab's migration takes about two seconds, so both must be on **one line**: typed separately, the migration finishes before the crash can start. (`--overwrite` lets you repeat the step.)
 
 ```bash
-tests/lab/scripts/lab.sh crash-runner
+tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach && tests/lab/scripts/lab.sh crash-runner
 ```
 
 ```
+Migration mig-… started on deploy@127.0.0.1:2222.
+Detached. …
 runner (pid …) killed
 myloader killed
 mig-… interrupted in the middle of its restore
 ```
+
+Note the migration id. If the migration finished first anyway, `crash-runner` says so and kills nothing; run the line again.
 
 Ask TugDB what happened, with the id from before:
 
@@ -512,8 +515,7 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes` | `completed` |
 | 12 | `! make lab-reset` | Lab back at the start |
 | 12 | `! tests/lab/scripts/lab.sh fix-routines` | The "hosting provider" grants the permission |
-| 12 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes --detach` | `Migration mig-… started`, `Detached` |
-| 12 | `! tests/lab/scripts/lab.sh crash-runner` | `runner … killed`, `myloader killed`, `interrupted in the middle of its restore` |
+| 12 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach && tests/lab/scripts/lab.sh crash-runner` | `started`, `Detached`, then `runner … killed`, `myloader killed`, `interrupted in the middle of its restore` (on one line: separately, the migration finishes first) |
 | 12 | `! tests/lab/scripts/lab.sh tug status <id>` | `restore …`, `the runner process stopped unexpectedly`, `tug resume <id>` |
 | 12 | `! tests/lab/scripts/lab.sh tug resume <id> --yes` | `dump from attempt 1 reused`, `resumed: N table(s) complete and kept, M reloaded (…)`, `content identical`, `completed` |
 | 12 | `! make lab-oracle` | `foreign keys identical`, `indexes identical (10)`, `ORACLE: IDENTICAL` |
