@@ -319,11 +319,81 @@ tug verify cpanel vps-mariadb
 
 `tug verify` works on any two databases, only reads them, and never needs the runner. `--table customers` checks one table; `--level quick` compares only counts. Before release, TugDB was tested with 13 kinds of damage like this (a flipped bit in a 6 MB file, a float's 7th digit, NULL turned into an empty string, a duplicated row in a table without a key…); it caught all of them, as did the oracle.
 
+## 11. An older MariaDB server: converting MySQL 8's collation
+
+A different job: a small app on **MySQL 8.0** has to move to an **older MariaDB server (10.6)**. MySQL 8 stores text in `utf8mb4_0900_ai_ci` by default, a collation MariaDB only learned in 11.4.5. A plain dump and restore stops at the first table with `Unknown collation`.
+
+Set up the app (a database `app8` on MySQL 8.0 owned by `app_user`, the same user on the old MariaDB, and two connections):
+
+```bash
+tests/lab/scripts/lab.sh mysql8-app
+```
+
+Its `tags` table is built to be awkward: `'a'` and `'a '` are two different rows of one unique key (MySQL 8 counts trailing spaces), with `café`, `Straße`, `Київ`, an emoji, and a `utf8mb4_0900_bin` column. Ask TugDB:
+
+```bash
+tug plan mysql8-app old-mariadb
+```
+
+```
+Blockers:
+  - Destination does not support collation(s) used by the source: utf8mb4_0900_ai_ci, utf8mb4_0900_bin.
+    → Options: migrate into MariaDB 11.4.5+ or MySQL, which have them; change the collation on the source; or pass --convert-collations to use the closest equivalent (utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci, utf8mb4_0900_bin → utf8mb4_nopad_bin). Measured on every character: …
+```
+
+Converting changes how text compares and sorts, so TugDB won't decide that for you. The hint says what changes (measured over every character, SP-08 finding 29): nothing for Latin and Greek letters, accents, digits or trailing spaces, and a few listed differences elsewhere. Preview the plan with the conversion:
+
+```bash
+tug plan mysql8-app old-mariadb --convert-collations
+```
+
+The blocker becomes a warning naming the conversion, and the assessment says `feasible`. Migrate with it:
+
+```bash
+tug migrate mysql8-app old-mariadb --convert-collations --yes
+```
+
+```
+Collations   converted: utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci, utf8mb4_0900_bin → utf8mb4_nopad_bin (--convert-collations)
+…
+[3/5] restore   ✓  …  schema adjusted: ENCRYPTION='N' removed from 1 table definition(s); connection collation … for 1 view(s)/trigger(s)/routine(s); collation utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci in 2 table definition(s); collation utf8mb4_0900_bin → utf8mb4_nopad_bin in 1 table definition(s); …
+[4/5] verify    ✓  …  2 tables, 10 rows, content identical (checksum), all objects present
+```
+
+Only the table definitions changed; every value arrived as it was. Look:
+
+```bash
+tests/lab/scripts/lab.sh sql src-cpanel "SELECT id, CONCAT('[', name, ']') AS name, code FROM app8.tags ORDER BY id; SELECT TABLE_NAME, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA='app8' AND TABLE_TYPE='BASE TABLE'"
+```
+
+`[a]` and `[a ]` are still two rows: TugDB picked a NO PAD collation on purpose. The usual MariaDB choice, `utf8mb4_unicode_520_ci`, ignores trailing spaces, and this restore would have failed on the unique key.
+
+**When converting can't work.** One of the measured differences: MariaDB ignores the Arabic sign ۞ (U+06DE), MySQL doesn't. Add two names that differ only by it:
+
+```bash
+tests/lab/scripts/lab.sh sql src-mysql "INSERT INTO app8.tags (id, name) VALUES (8, 'hizb'), (9, CONCAT('hizb', _utf32 0x06DE)); SELECT id, name, HEX(name) FROM app8.tags WHERE id >= 8"
+tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes
+```
+
+```
+[3/5] restore   ✗
+      a unique index treats two values as equal under the converted collation that the source kept apart (--convert-collations, F28): Duplicate entry 'hizb' for key 'name'. Change one of the values on the source, or migrate into a server that has the original collation (see restore.log)
+```
+
+The source is untouched and the message says which value and which key. Remove the pair, and it goes through again:
+
+```bash
+tests/lab/scripts/lab.sh sql src-mysql "DELETE FROM app8.tags WHERE id IN (8, 9)"
+tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes
+```
+
+This step also uses an ordinary database user on the destination, `app_user`, rather than an administrator. Preparing it found F29: MyLoader tries to keep the restore out of the destination's binary log, which ordinary users may not do, and then reports a complete restore as failed. TugDB now writes the restore to the binary log like any other change.
+
 ## Start over or stop
 
 | Command | Does |
 |---|---|
-| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied, MySQL packet limit back to 4 MB |
+| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied (including step 11's), MySQL packet limit back to 4 MB |
 | `make lab-e2e` | Steps 4–6 in one go, with no questions (what we run to check TugDB still works) |
 | `make lab-down` | Deletes the pretend servers and their data |
 | `colima stop` | Stops Docker and frees the memory |
@@ -332,7 +402,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -360,3 +430,12 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 10 | `! make lab-oracle` | `customers … DATA DIFFERS`, `ORACLE: DIFFERENT` |
 | 10 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes` | `content identical (checksum)`, `completed` |
 | 10 | `! tests/lab/scripts/lab.sh tug verify cpanel vps-mariadb` | Every table `identical`, `passed` |
+| 11 | `! tests/lab/scripts/lab.sh mysql8-app` | `app8` created on MySQL 8.0; connections `mysql8-app` and `old-mariadb` saved |
+| 11 | `! tests/lab/scripts/lab.sh tug plan mysql8-app old-mariadb` | A **Blocker** (`utf8mb4_0900_ai_ci, utf8mb4_0900_bin`) with the options, `NOT feasible` |
+| 11 | `! tests/lab/scripts/lab.sh tug plan mysql8-app old-mariadb --convert-collations` | A warning naming the conversion, `feasible` |
+| 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --yes` | `Collations converted: …`, `content identical (checksum)`, `completed` |
+| 11 | `! tests/lab/scripts/lab.sh sql src-cpanel "SELECT id, CONCAT('[', name, ']') AS name, code FROM app8.tags ORDER BY id; SELECT TABLE_NAME, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA='app8' AND TABLE_TYPE='BASE TABLE'"` | `[a]` and `[a ]` still two rows; tables in `utf8mb4_unicode_520_nopad_ci` |
+| 11 | `! tests/lab/scripts/lab.sh sql src-mysql "INSERT INTO app8.tags (id, name) VALUES (8, 'hizb'), (9, CONCAT('hizb', _utf32 0x06DE)); SELECT id, name, HEX(name) FROM app8.tags WHERE id >= 8"` | Two names, different bytes |
+| 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes` | `restore ✗`, `a unique index treats two values as equal …: Duplicate entry 'hizb' for key 'name'` |
+| 11 | `! tests/lab/scripts/lab.sh sql src-mysql "DELETE FROM app8.tags WHERE id IN (8, 9)"` | The pair removed |
+| 11 | `! tests/lab/scripts/lab.sh tug migrate mysql8-app old-mariadb --convert-collations --overwrite --yes` | `completed` |

@@ -121,7 +121,7 @@ func TestConvertTableCollations(t *testing.T) {
 	if b, _ := readDumpFile(filepath.Join(dir, "db.c.00000.sql.zst")); string(b) != data {
 		t.Errorf("data file changed: %q", b)
 	}
-	if fixes.Tables != 1 || !strings.Contains(fixes.String(), "utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci in 1 table definition(s)") {
+	if fixes.Tables["utf8mb4_0900_ai_ci"] != 1 || !strings.Contains(fixes.String(), "utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci in 1 table definition(s)") {
 		t.Errorf("fixes = %+v (%s)", fixes, fixes.String())
 	}
 }

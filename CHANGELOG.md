@@ -2,7 +2,26 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: converting MySQL 8 collations for older MariaDB (`feat/convert-collations`)
+## Unreleased: hands-on step 11, and restoring as an ordinary user (`lab/convert-collations-step`)
+
+**Try-it step 11: converting MySQL 8's collation.** A new lab helper, `lab.sh mysql8-app`, sets up:
+- an app database on MySQL 8.0 in `utf8mb4_0900_ai_ci`, with `'a'` and `'a '` in one unique key, accents, an emoji, a `0900_bin` column, a view and a trigger;
+- an ordinary `app_user` who owns it, and the same user on the MariaDB 10.6 server;
+- the connections `mysql8-app` and `old-mariadb`.
+
+The step walks through the blocker, the preview with `--convert-collations`, the migration, the copy, and a collision that stops the restore. `make lab-reset` empties the step's destination. `lab.sh sql` now also reaches the MySQL 8.0 source and shows 4-byte characters such as emoji.
+
+**Two restore bugs found while preparing it.** The lab had only ever restored as an administrator.
+- **F29, an ordinary destination user:** MyLoader turns off the binary log for its session, which needs SUPER or BINLOG ADMIN. It warned and exited 1, so TugDB reported a complete restore as failed. The restore now goes into the destination's binary log like any other change (`--enable-binlog`). No privilege is needed, and the destination's replicas and point-in-time recovery get the data.
+- **MyLoader's schema checksums after TugDB's adjustments:** on MySQL → MariaDB, MyLoader compared the restored view and database definitions with MyDumper's checksums of the originals, which TugDB had changed on purpose. With a pre-existing destination database and root, PR #12's test didn't hit it. When TugDB changed the schema it now passes `--checksum skip`, and its own verification checks the result.
+- **Also fixed:** the restore line counted converted tables once for all collations (`0900_bin … in 2 table definition(s)` for one table), and listed changes in random order.
+
+**Verified in the lab, every command of step 11 as written:**
+- MySQL 8.0 → MariaDB 10.6 as `app_user`, with `--convert-collations`: completed, IDENTICAL; the U+06DE pair stopped the restore with the explanation.
+- MySQL 8.0 → MariaDB 11.4 with the schema adjusted but nothing converted: completed, IDENTICAL.
+- `make lab-e2e` into MariaDB 11.4 and MySQL 8.4 (binary log on): IDENTICAL.
+
+## Converting MySQL 8 collations for older MariaDB (PR #12)
 
 **Before:** a MySQL 8 database in `utf8mb4_0900_ai_ci` (MySQL 8's default) could not go into MariaDB before 11.4.5, which lacks that collation. `plan` blocked, with only "convert the tables yourself" as advice (F28).
 

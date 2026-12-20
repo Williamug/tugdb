@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -44,8 +46,8 @@ type SchemaFixes struct {
 	Encryption int               // tables whose ENCRYPTION='N' was removed
 	Collations map[string]string // MySQL collation → replacement
 	Objects    int               // views/triggers/routines whose connection collation was replaced
-	Tables     int               // table definitions whose collations were converted
-	Converted  map[string]string // table collation conversions applied
+	Converted  map[string]string // table collation conversions asked for
+	Tables     map[string]int    // per source collation: table definitions converted
 }
 
 func (f SchemaFixes) String() string {
@@ -53,11 +55,15 @@ func (f SchemaFixes) String() string {
 	if f.Encryption > 0 {
 		parts = append(parts, fmt.Sprintf("ENCRYPTION='N' removed from %d table definition(s)", f.Encryption))
 	}
-	for from, to := range f.Collations {
+	for _, from := range slices.Sorted(maps.Keys(f.Collations)) {
+		to := f.Collations[from]
 		parts = append(parts, fmt.Sprintf("connection collation %s → %s for %d view(s)/trigger(s)/routine(s)", from, to, f.Objects))
 	}
-	for from, to := range f.Converted {
-		parts = append(parts, fmt.Sprintf("collation %s → %s in %d table definition(s)", from, to, f.Tables))
+	for _, from := range slices.Sorted(maps.Keys(f.Converted)) {
+		to := f.Converted[from]
+		if n := f.Tables[from]; n > 0 {
+			parts = append(parts, fmt.Sprintf("collation %s → %s in %d table definition(s)", from, to, n))
+		}
 	}
 	return strings.Join(parts, "; ")
 }
@@ -72,14 +78,15 @@ func AdjustSchemaForMariaDB(dir string, supported func(string) bool) (SchemaFixe
 // AdjustSchema rewrites the dump's schema files in dir: the MySQL → MariaDB
 // fixes when mariadb is set, and the table collation conversions in tables.
 func AdjustSchema(dir string, mariadb bool, supported func(string) bool, tables map[string]string) (SchemaFixes, error) {
-	fixes := SchemaFixes{Collations: map[string]string{}, Converted: map[string]string{}}
+	fixes := SchemaFixes{Collations: map[string]string{}, Converted: map[string]string{}, Tables: map[string]int{}}
 	type conversion struct {
-		re *regexp.Regexp
-		to string
+		re   *regexp.Regexp
+		from string
+		to   string
 	}
 	var convs []conversion
 	for from, to := range tables {
-		convs = append(convs, conversion{regexp.MustCompile(`(?i)(COLLATE\s*=?\s*)` + regexp.QuoteMeta(from) + `\b`), to})
+		convs = append(convs, conversion{regexp.MustCompile(`(?i)(COLLATE\s*=?\s*)` + regexp.QuoteMeta(from) + `\b`), from, to})
 		fixes.Converted[from] = to
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-schema*.sql*"))
@@ -95,15 +102,13 @@ func AdjustSchema(dir string, mariadb bool, supported func(string) bool, tables 
 		name := strings.TrimSuffix(filepath.Base(path), ".zst")
 		// Table definitions and the database's default collation.
 		if strings.HasSuffix(name, "-schema.sql") || strings.HasSuffix(name, "-schema-create.sql") {
-			changed := false
 			for _, c := range convs {
 				if c.re.Match(out) {
 					out = c.re.ReplaceAll(out, []byte("${1}"+c.to))
-					changed = true
+					if strings.HasSuffix(name, "-schema.sql") {
+						fixes.Tables[c.from]++
+					}
 				}
-			}
-			if changed && strings.HasSuffix(name, "-schema.sql") {
-				fixes.Tables++
 			}
 		}
 		// Table definitions (including a view's placeholder table) only.
