@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/williamug/tugdb/internal/database"
@@ -201,13 +202,37 @@ func TestRemovedSQLModes(t *testing.T) {
 	src := baseSource()
 	src.SQLMode = "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"
 	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
-	if hasCode(a, "settings.sql_mode_removed") == nil {
-		t.Fatal("expected warning for MySQL 8 destination")
+	f := hasCode(a, "settings.sql_mode_removed")
+	if f == nil || f.Severity != Info || !a.Feasible {
+		t.Fatalf("NO_AUTO_CREATE_USER is stripped, so it is information, not a risk: %+v", a.Findings)
 	}
 	dst := baseDest()
 	dst.Flavor = database.FlavorMariaDB
 	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
 	if hasCode(a, "settings.sql_mode_removed") != nil {
 		t.Error("MariaDB still accepts NO_AUTO_CREATE_USER")
+	}
+}
+
+func TestIncompatibleSQLModesBlock(t *testing.T) {
+	src := baseSource()
+	src.SQLMode = "ORACLE,NO_AUTO_CREATE_USER"
+	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "settings.sql_mode_incompatible"); f == nil || f.Severity != Blocker || !strings.Contains(f.Message, "ORACLE") {
+		t.Fatalf("ORACLE mode can't be dropped safely: %+v", a.Findings)
+	}
+}
+
+func TestStripRemovedModes(t *testing.T) {
+	for in, want := range map[string]string{
+		"NO_AUTO_VALUE_ON_ZERO,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION": "NO_AUTO_VALUE_ON_ZERO,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
+		"NO_AUTO_CREATE_USER": "",
+		"STRICT_TRANS_TABLES,NO_TABLE_OPTIONS,no_key_options": "STRICT_TRANS_TABLES",
+		"":                         "",
+		"ORACLE,STRICT_ALL_TABLES": "ORACLE,STRICT_ALL_TABLES", // blocked by the planner, never stripped
+	} {
+		if got, _ := StripRemovedModes(in); got != want {
+			t.Errorf("StripRemovedModes(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

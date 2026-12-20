@@ -114,7 +114,8 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `destination.not_empty` | warning | The destination database already has tables |
 | `objects.definer_missing` | warning | Objects are owned by accounts missing on the destination |
 | `settings.max_allowed_packet` | warning | The destination packet limit is smaller than the source's, and large columns exist |
-| `settings.sql_mode_removed` | warning | The source `sql_mode` has values MySQL 8 removed |
+| `settings.sql_mode_incompatible` | blocker | The source uses a compatibility `sql_mode` (`ORACLE`, `MSSQL`, …) that MySQL 8 removed |
+| `settings.sql_mode_removed` | note | Harmless removed values (`NO_AUTO_CREATE_USER`, …) will be left out of the dump |
 | `consistency.non_transactional` | warning | Non-InnoDB tables exist |
 | `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
 | `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
@@ -154,7 +155,9 @@ Plans, asks, then copies the source database to the destination through a runner
 
 Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.
 
-Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; owners are missing and `--definers` isn't given; or the source `sql_mode` has values MySQL 8 removed and the destination is MySQL 8.
+Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; or owners are missing and `--definers` isn't given.
+
+Into MySQL 8, `sql_mode` values it removed but that never affected data (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of the dump; the summary says so.
 
 Snapshot consistency is decided from the source privileges: with RELOAD, a consistent snapshot; without it and all tables InnoDB, a consistent snapshot without a global lock; otherwise no locks, with a warning that the copy is consistent only if writes have stopped.
 

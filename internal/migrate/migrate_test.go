@@ -88,8 +88,8 @@ func TestGate(t *testing.T) {
 	if d, err := Gate(a("objects.definer_missing", "destination.not_empty"), Options{Definers: "reown", Overwrite: true}); err != nil || d != runner.DefinersReown {
 		t.Errorf("explicit choices: %q %v", d, err)
 	}
-	if _, err := Gate(a("settings.sql_mode_removed"), Options{Overwrite: true, Definers: "reown"}); err == nil {
-		t.Error("sql_mode_removed must stay refused")
+	if _, err := Gate(a("settings.sql_mode_removed"), Options{Overwrite: true, Definers: "reown"}); err != nil {
+		t.Errorf("removed sql_modes are stripped now, not refused: %v", err)
 	}
 	if _, err := Gate(a(), Options{Definers: "steal"}); err == nil {
 		t.Error("bad --definers value accepted")

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 )
 
@@ -59,6 +60,11 @@ type Job struct {
 	Definers    string `json:"definers"`
 	Overwrite   bool   `json:"overwrite"`
 	KeepStaging bool   `json:"keep_staging"`
+	// DumpSQLMode, when not nil, is the sql_mode MyDumper's session uses
+	// instead of the source's (possibly empty), so the dump does not carry
+	// values the destination rejects (F18). MyDumper writes its session
+	// sql_mode into every dump file.
+	DumpSQLMode *string `json:"dump_sql_mode,omitempty"`
 
 	// What the controller saw on the source, to check the dump against (F20).
 	SourceBytes  int64    `json:"source_bytes"`
@@ -172,11 +178,18 @@ func (j *Job) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("unknown definer mode %q", j.Definers))
 	}
+	if j.DumpSQLMode != nil && !sqlModePattern.MatchString(*j.DumpSQLMode) {
+		errs = append(errs, fmt.Errorf("invalid dump sql_mode %q", *j.DumpSQLMode))
+	}
 	if j.Workers < 1 {
 		errs = append(errs, errors.New("workers must be at least 1"))
 	}
 	return errors.Join(errs...)
 }
+
+// sqlModePattern accepts a comma-separated list of mode names, nothing that
+// could break out of the option file.
+var sqlModePattern = regexp.MustCompile(`^[A-Za-z0-9_]*(,[A-Za-z0-9_]+)*$`)
 
 // RunDir is the run folder for a migration, relative to the runner user's home.
 func RunDir(id string) string { return filepath.Join("$HOME/.tugdb/runs", id) }

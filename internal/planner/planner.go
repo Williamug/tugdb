@@ -348,25 +348,64 @@ func checkHiddenRoutines(in Input, a *Assessment) {
 		"Connect as the account that owns them (their DEFINER), or grant SHOW CREATE ROUTINE (MariaDB 11.3+, MySQL 8.0.20+) or SELECT on mysql.proc (MariaDB) / SUPER.")
 }
 
-// checkRemovedSQLModes: MySQL 8.0 removed sql_mode values that MariaDB and
-// MySQL 5.7 still emit, so dumps carrying them fail on MySQL 8 (F18, found in the lab).
-func checkRemovedSQLModes(in Input, a *Assessment) {
-	d := in.Destination
-	if d.Flavor != database.FlavorMySQL || d.Version.Major < 8 {
-		return
-	}
-	var removed []string
-	for _, m := range []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS", "DB2", "MAXDB", "MSSQL", "MYSQL323", "MYSQL40", "ORACLE", "POSTGRESQL"} {
-		if slices.Contains(strings.Split(in.Source.SQLMode, ","), m) {
-			removed = append(removed, m)
+// sql_mode values MySQL 8.0 removed. The first group only affected GRANT or
+// how SHOW CREATE TABLE is displayed, so dropping them changes no data or
+// object behaviour. The second group are whole compatibility modes (on
+// MariaDB, ORACLE even changes the routine language), so dropping them could
+// silently change how objects work.
+var (
+	strippableModes   = []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS"}
+	incompatibleModes = []string{"DB2", "MAXDB", "MSSQL", "MYSQL323", "MYSQL40", "ORACLE", "POSTGRESQL"}
+)
+
+// RemovedModesApply reports whether dst rejects the sql_mode values MySQL 8 removed.
+func RemovedModesApply(dst *database.Inventory) bool {
+	return dst.Flavor == database.FlavorMySQL && dst.Version.Major >= 8
+}
+
+// StripRemovedModes returns mode without the values MySQL 8 removed that are
+// safe to drop, and which values it dropped.
+func StripRemovedModes(mode string) (cleaned string, dropped []string) {
+	var keep []string
+	for _, m := range strings.Split(mode, ",") {
+		m = strings.TrimSpace(m)
+		switch {
+		case m == "":
+		case slices.Contains(strippableModes, strings.ToUpper(m)):
+			dropped = append(dropped, m)
+		default:
+			keep = append(keep, m)
 		}
 	}
-	if len(removed) == 0 {
+	return strings.Join(keep, ","), dropped
+}
+
+// checkRemovedSQLModes: MySQL 8.0 removed sql_mode values that MariaDB and
+// MySQL 5.7 still emit, so dumps carrying them crash MyLoader on MySQL 8
+// (F18, found in the lab). Harmless ones are stripped during the migration;
+// compatibility modes block.
+func checkRemovedSQLModes(in Input, a *Assessment) {
+	d := in.Destination
+	if !RemovedModesApply(d) {
 		return
 	}
-	a.add(Warning, "settings.sql_mode_removed",
-		fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. Dumps that replay the source sql_mode fail on the destination.", strings.Join(removed, ", "), d.Version),
-		"Not supported yet: `tug migrate` refuses this combination. Migrate into MariaDB, or remove these modes from the source's sql_mode first.")
+	modes := strings.Split(strings.ToUpper(in.Source.SQLMode), ",")
+	var incompatible []string
+	for _, m := range incompatibleModes {
+		if slices.Contains(modes, m) {
+			incompatible = append(incompatible, m)
+		}
+	}
+	if len(incompatible) > 0 {
+		a.add(Blocker, "settings.sql_mode_incompatible",
+			fmt.Sprintf("The source sql_mode includes %s, a compatibility mode MySQL %s no longer has. Views, triggers and routines written for it may not work on MySQL 8, and it cannot be dropped safely.", strings.Join(incompatible, ", "), d.Version),
+			"Check the source objects work without this mode, remove it from the source's sql_mode, then plan again. Or migrate into MariaDB, which still supports it.")
+	}
+	if _, dropped := StripRemovedModes(in.Source.SQLMode); len(dropped) > 0 {
+		a.add(Info, "settings.sql_mode_removed",
+			fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. TugDB leaves it out of the dump; it only affected GRANT statements and how table definitions are displayed, so no data or object behaviour changes.", strings.Join(dropped, ", "), d.Version),
+			"Nothing to do. (Hand-written mydumper/mysqldump scripts crash on this.)")
+	}
 }
 
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n/(1<<20)) }

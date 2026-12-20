@@ -28,6 +28,7 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 | `state.json` | Status, stages, warnings, verification result; written atomically | Kept |
 | `runner.log` | The runner's log (never contains passwords) | Kept |
 | `extract.log`, `restore.log` | MyDumper's and MyLoader's own output | Kept |
+| `tmp/` | Temporary files of MyDumper/MyLoader (instead of the server's `/tmp`) | Deleted after a verified migration; kept after a failure |
 | `dump/` | The staged, compressed dump | Deleted after a verified migration unless `--keep-staging`; kept after a failure |
 
 Passwords never appear on a command line (`ps` shows every user's arguments) and never in a log.
@@ -39,8 +40,8 @@ The runner is started with `setsid nohup … &`, so it survives the SSH session 
 | Stage | What | Fails when |
 |---|---|---|
 | preflight | MyDumper/MyLoader present and ≥ 1.0; both databases reachable **from the server**; free disk | Tools missing or too old; a database unreachable; free space under 25% of the source size (warns under 100%) |
-| extract | MyDumper: data chunked by file size, zstd, triggers + routines + events | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source** |
-| restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown` | A `CRITICAL` line or any non-zero exit |
+| extract | MyDumper: data chunked by file size, zstd, triggers + routines + events. Into MySQL 8, its session `sql_mode` leaves out values MySQL 8 removed, so the dump never carries them (F18). | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source** |
+| restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown` | A `CRITICAL` line or any non-zero exit. Known causes (too-large rows, rejected `sql_mode`, missing owners) are explained in plain words. |
 | verify | Quick verification: lists of tables, views, triggers, procedures, functions, events, foreign keys; exact `COUNT(*)` per table; every DEFINER exists on the destination | Any difference |
 | cleanup | Delete `dump/` | — |
 

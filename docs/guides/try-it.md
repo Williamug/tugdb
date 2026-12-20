@@ -43,6 +43,12 @@ source tests/lab/env.sh
 
 From now on, **in this terminal window**, `tug` uses the lab's settings and passwords instead of your real ones. If you open a new window, run this line again there.
 
+> **Doing this inside Claude Code instead?** Type each command in the Claude Code prompt with a `!` in front. It runs on your Mac, and Claude sees the output and can explain it. Two differences:
+> - Each `!` command starts fresh, so `source` doesn't carry over. Write `tests/lab/scripts/lab.sh tug` wherever this guide says `tug`. It applies the lab settings for that one command.
+> - A `!` command can't answer the `Start the migration? [y/N]` question, so add `--yes` to `tug migrate`. The summary is still shown first.
+>
+> For example: `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes`. The [full list](#all-the-commands-in-claude-code-form) is at the end.
+
 ```bash
 tug connection list
 ```
@@ -217,17 +223,39 @@ tug logs <id> --tool extract  # MyDumper's own output
 
 The lab data copies in a second. To have time to press Ctrl-C mid-way, make the database about 180 MB first with `make lab-seed SCALE=100`, then run `make lab-reset` and do steps 4 and 5 again.
 
-## 9. Something TugDB refuses (for now)
+## 9. Moving to MySQL 8 instead: two more traps
+
+The VPS also runs MySQL 8.4. Moving from MariaDB to MySQL is where hand-written scripts often break:
 
 ```bash
 tug migrate cpanel vps-mysql --definers reown
 ```
 
+The summary has a new line:
+
 ```
-Error: the source sql_mode has values MySQL 8 rejects (F18); migrating into MySQL 8 from this source is not supported yet
+sql_mode     NO_AUTO_CREATE_USER left out of the dump (MySQL 8 rejects it; no effect on data)
 ```
 
-An ordinary script crashes partway through this migration. TugDB says no up front.
+**Trap 1, handled for you:** cPanel's `sql_mode` (a list of rules for how strict the server is) includes a value MySQL 8 deleted. An ordinary dump carries it into every file, and MySQL 8 crashes the restore. TugDB leaves it out, which is safe because that value only ever affected creating users. (If the source used a mode that *does* change behaviour, such as `ORACLE`, `plan` blocks instead.)
+
+Answer `y`. This time it fails at the restore stage:
+
+```
+[3/5] restore   ✗
+      a row or statement is larger than the destination's max_allowed_packet (F7). Raise it on the destination
+      (SET GLOBAL max_allowed_packet = 1073741824; and in my.cnf), then run the migration again with --overwrite
+```
+
+**Trap 2, which needs you:** this MySQL server only accepts statements up to 4 MB, and the shop has 6 MB file attachments. `tug plan cpanel vps-mysql` warned about this in advance. MyLoader itself only says "Lost connection error"; TugDB finds the real cause and tells you the fix. Changing a server setting is the server admin's decision, so TugDB doesn't do it for you. In the lab, this command plays the admin:
+
+```bash
+tests/lab/scripts/lab.sh fix-packet
+tug migrate cpanel vps-mysql --definers reown --overwrite
+make lab-oracle PORT=13308
+```
+
+The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
 
 ---
 
@@ -235,9 +263,36 @@ An ordinary script crashes partway through this migration. TugDB says no up fron
 
 | Command | Does |
 |---|---|
-| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied |
+| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied, MySQL packet limit back to 4 MB |
 | `make lab-e2e` | Steps 4–6 in one go, with no questions (what we run to check TugDB still works) |
 | `make lab-down` | Deletes the pretend servers and their data |
 | `colima stop` | Stops Docker and frees the memory |
 
 Next: [Getting started](getting-started.md) is the same flow against your own real servers. [The lab demo](lab-demo.md) is a narrated version that also shows the "20-line script" failing. [How the runner works](../reference/runner.md) covers what happens on the server.
+
+## All the commands, in Claude Code form
+
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026. In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+
+| Step | Command | What you should see |
+|---|---|---|
+| start | `! make lab-reset` | Lab back at the start of the story |
+| 2 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mariadb` | A **Blocker** (unreadable routines), `NOT feasible` |
+| 3 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb` | `not migrating: the plan has 1 blocker(s)` |
+| 4 | `! tests/lab/scripts/lab.sh fix-routines` | The "hosting provider" grants the permission |
+| 4 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb` | Asks you to choose `--definers reown` or `keep` |
+| 5 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes` | Summary, five stages ✓, `completed` |
+| 6 | `! tests/lab/scripts/lab.sh sql dst-mariadb "INSERT INTO orders (id,customer_id,total,status) VALUES (1,1,10,'new'); SELECT id, note FROM orders WHERE id=1"` | `created by trigger` |
+| 6 | `! make lab-oracle` | `orders 5000 5001 ROW COUNT DIFFERS` (your test order), `ORACLE: DIFFERENT` |
+| 7 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes` | `pass --overwrite …` |
+| 7 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes` | `Overwrite YES …` in the summary, `completed` |
+| 7 | `! make lab-oracle` | `ORACLE: IDENTICAL` |
+| 8 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach` | `Detached. Follow it with: tug status <id> --follow` |
+| 8 | `! tests/lab/scripts/lab.sh tug status` | All migrations, as last seen from your Mac |
+| 8 | `! tests/lab/scripts/lab.sh tug status <id>` | The server's answer: five stages, `completed` |
+| 8 | `! tests/lab/scripts/lab.sh tug logs <id>` | The runner's log from the server |
+| 9 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` | The packet-size warning and the `sql_mode` note |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, then restore ✗ with the F7 explanation |
+| 9 | `! tests/lab/scripts/lab.sh fix-packet` | The "VPS admin" raises `max_allowed_packet` |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --overwrite --yes` | `completed` |
+| 9 | `! make lab-oracle PORT=13308` | `ORACLE: IDENTICAL` (MariaDB 10.6 → MySQL 8.4) |

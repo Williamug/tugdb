@@ -46,9 +46,6 @@ func Gate(a *planner.Assessment, o Options) (definers string, err error) {
 		return false
 	}
 
-	if has("settings.sql_mode_removed") {
-		errs = append(errs, errors.New("the source sql_mode has values MySQL 8 rejects (F18); migrating into MySQL 8 from this source is not supported yet"))
-	}
 	if has("destination.not_empty") && !o.Overwrite {
 		errs = append(errs, errors.New("the destination database already has tables: pass --overwrite to replace the tables being migrated (other tables are left alone)"))
 	}

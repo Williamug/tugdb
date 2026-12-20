@@ -38,6 +38,7 @@ Move a pretend cPanel database to a pretend VPS yourself, in Docker on your lapt
 | [Test lab guide](docs/guides/test-lab.md) | Servers, credentials, data, oracle, experiments |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
 | [Contributing](CONTRIBUTING.md) | Branches, pull requests, engineering rules |
+| [Changelog](CHANGELOG.md) | What has been built so far, and what the lab found |
 | [All docs](docs/README.md) | Decisions, research results, roadmap, original spec |
 
 ## Development

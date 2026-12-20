@@ -43,7 +43,8 @@ func AtLeast(v, min [3]int) bool {
 
 // DefaultsFile renders a MySQL option file for one tool. Credentials go here,
 // never on a command line, where they would show in `ps` (spec §23).
-func DefaultsFile(group string, e Endpoint, password string) string {
+// sqlMode, when not nil, becomes the tool's session sql_mode.
+func DefaultsFile(group string, e Endpoint, password string, sqlMode *string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s]\n", group)
 	fmt.Fprintf(&b, "host=%s\nport=%d\nuser=%s\n", e.Host, e.Port, e.User)
@@ -52,6 +53,9 @@ func DefaultsFile(group string, e Endpoint, password string) string {
 	}
 	if mode := sslMode(e.TLS); mode != "" {
 		fmt.Fprintf(&b, "ssl-mode=%s\n", mode)
+	}
+	if sqlMode != nil {
+		fmt.Fprintf(&b, "[%s_session_variables]\nSQL_MODE='%s'\n", group, *sqlMode)
 	}
 	return b.String()
 }

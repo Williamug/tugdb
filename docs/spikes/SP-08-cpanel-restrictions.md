@@ -20,9 +20,20 @@
 | 10 | **Objects whose DEFINER is missing restore fine, then fail at runtime** ("definer does not exist"), including plain INSERTs through a trigger. The data is byte-identical. | Verification must go beyond data: check every DEFINER exists, or re-own objects (F6). |
 | 11 | All hostile data types (emoji, latin1, double-encoded text, zero dates, `DECIMAL(65,30)`, BIT, unsigned max, 6 MB blobs, JSON, rows without keys) arrived **byte-identical** MariaDB → MariaDB once the run succeeded. | MyDumper's data path is trustworthy; the risks are in setup, objects and error handling, which is exactly TugDB's layer (ADR 0001). |
 
+### Found while building the runner (Phase 2 and after)
+
+| # | Finding | Consequence for TugDB |
+|---|---|---|
+| 12 | **MyDumper `--rows` splits integer keys by value range.** On sparse ids (gaps of millions) a 179 MB database produced 40,000+ chunk files and ran for over 10 minutes without finishing. | New failure F22. The runner splits by file size (`--chunk-filesize`); the same database takes about 5 seconds. |
+| 13 | **A MyDumper stopped mid-run exits cleanly and writes a complete-looking metadata file**, holding 8% of the rows. | Row counts in the dump metadata are compared with exact counts on the source before restoring (F20). |
+| 14 | **The `sql_mode` is in every dump file**, not just the metadata: each file starts with `SET SQL_MODE='…'`. Cleaning the metadata alone still crashes MyLoader. | Rewriting the dump would double the disk work. |
+| 15 | **MyLoader ignores a `[myloader_session_variables]` override**: it applies the metadata's `sql_mode` regardless. | Fixing it at restore time doesn't work. |
+| 16 | **MyDumper writes its own session `sql_mode` into the dump**, so `[mydumper_session_variables] SQL_MODE='…'` in its option file produces a clean dump. | How TugDB fixes F18: no rewriting, no extra disk. |
+| 17 | **MyLoader reports a too-large row as `Lost connection error`.** The real cause (`max_allowed_packet`) is only in an earlier WARNING line. | The runner searches the whole log and explains known causes (F7, F18, F6) in plain words. |
+| 18 | **A crashed MyLoader leaves temporary folders and named pipes in `/tmp`.** | The tools' temp folder is the migration's run folder; it's removed after success and kept with a failed run. |
+
 ## Still to test
 
 - A real cPanel host (some allow SSH with a jailed shell; some offer `SHOW CREATE ROUTINE`).
 - Behaviour with writes during a `NO_LOCK` dump (measure the inconsistency).
 - Interrupting through `toxiproxy` mid-dump and mid-load (SP-05 input).
-- The 4 MB `max_allowed_packet` destination with the 6 MB blobs (blocked so far by finding 8 on the MySQL path).

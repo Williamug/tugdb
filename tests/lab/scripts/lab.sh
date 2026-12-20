@@ -132,10 +132,17 @@ connect() {
 # reset puts the lab back to the story's start: routines unreadable to the
 # migration user (failure F17) and empty destinations.
 reset() {
-  say "Resetting: cPanel user can't read routine code; destinations emptied"
+  say "Resetting: cPanel user can't read routine code; destinations emptied; MySQL 8.4 packet limit back to 4 MB"
   "${COMPOSE[@]}" exec -T src-cpanel mariadb -uroot -proot-pass -e "REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.10'; REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.20';" 2>/dev/null || true
   "${COMPOSE[@]}" exec -T dst-mariadb mariadb -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop" 2>/dev/null
-  "${COMPOSE[@]}" exec -T dst-mysql   mysql   -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop" 2>/dev/null
+  "${COMPOSE[@]}" exec -T dst-mysql   mysql   -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop; SET GLOBAL max_allowed_packet = 4194304" 2>/dev/null
+}
+
+# fix-packet does what TugDB asks the VPS admin to do for F7: raise the MySQL
+# 8.4 destination's max_allowed_packet (the lab sets it to 4 MB on purpose).
+fix-packet() {
+  say "VPS admin raises max_allowed_packet on the MySQL 8.4 destination to 1 GB"
+  "${COMPOSE[@]}" exec -T dst-mysql mysql -uroot -proot-pass -e "SET GLOBAL max_allowed_packet = 1073741824" 2>/dev/null
 }
 
 # fix-routines does what `tug plan` asks the hosting provider to do for F17:
