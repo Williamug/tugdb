@@ -12,6 +12,7 @@ What has been built so far, in order, and what the test lab found along the way.
 - When MyLoader fails, the runner searches its whole log and explains known causes in plain words, with the fix: too-large rows (F7), a rejected `sql_mode` (F18), missing owners (F6). MyLoader itself often reports only `Lost connection error`.
 - MyDumper/MyLoader temporary files go into the migration's run folder instead of the server's `/tmp`. A crashed MyLoader used to leave folders and named pipes there.
 - Lab: `lab.sh fix-packet`; `make lab-e2e DST=vps-mysql`; `reset` restores the 4 MB packet trap.
+- [Try TugDB yourself](docs/guides/try-it.md) explains running the walkthrough from the Claude Code prompt (`!`, the `lab.sh tug` form, `--yes`) and ends with every command from our guided session, in order, with what each should show.
 
 **Verified:** MariaDB 10.6 → MySQL 8.4 completes, the independent oracle reports IDENTICAL, and the trigger, procedure and function work on MySQL. The MariaDB route is unchanged and still IDENTICAL.
 

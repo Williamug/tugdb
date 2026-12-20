@@ -43,6 +43,12 @@ source tests/lab/env.sh
 
 From now on, **in this terminal window**, `tug` uses the lab's settings and passwords instead of your real ones. If you open a new window, run this line again there.
 
+> **Doing this inside Claude Code instead?** Type each command in the Claude Code prompt with a `!` in front. It runs on your Mac, and Claude sees the output and can explain it. Two differences:
+> - Each `!` command starts fresh, so `source` doesn't carry over. Write `tests/lab/scripts/lab.sh tug` wherever this guide says `tug`. It applies the lab settings for that one command.
+> - A `!` command can't answer the `Start the migration? [y/N]` question, so add `--yes` to `tug migrate`. The summary is still shown first.
+>
+> For example: `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes`. The [full list](#all-the-commands-in-claude-code-form) is at the end.
+
 ```bash
 tug connection list
 ```
@@ -263,3 +269,30 @@ The migration completes, and the oracle compares cPanel's MariaDB with the VPS's
 | `colima stop` | Stops Docker and frees the memory |
 
 Next: [Getting started](getting-started.md) is the same flow against your own real servers. [The lab demo](lab-demo.md) is a narrated version that also shows the "20-line script" failing. [How the runner works](../reference/runner.md) covers what happens on the server.
+
+## All the commands, in Claude Code form
+
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026. In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+
+| Step | Command | What you should see |
+|---|---|---|
+| start | `! make lab-reset` | Lab back at the start of the story |
+| 2 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mariadb` | A **Blocker** (unreadable routines), `NOT feasible` |
+| 3 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb` | `not migrating: the plan has 1 blocker(s)` |
+| 4 | `! tests/lab/scripts/lab.sh fix-routines` | The "hosting provider" grants the permission |
+| 4 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb` | Asks you to choose `--definers reown` or `keep` |
+| 5 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes` | Summary, five stages ✓, `completed` |
+| 6 | `! tests/lab/scripts/lab.sh sql dst-mariadb "INSERT INTO orders (id,customer_id,total,status) VALUES (1,1,10,'new'); SELECT id, note FROM orders WHERE id=1"` | `created by trigger` |
+| 6 | `! make lab-oracle` | `orders 5000 5001 ROW COUNT DIFFERS` (your test order), `ORACLE: DIFFERENT` |
+| 7 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --yes` | `pass --overwrite …` |
+| 7 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes` | `Overwrite YES …` in the summary, `completed` |
+| 7 | `! make lab-oracle` | `ORACLE: IDENTICAL` |
+| 8 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach` | `Detached. Follow it with: tug status <id> --follow` |
+| 8 | `! tests/lab/scripts/lab.sh tug status` | All migrations, as last seen from your Mac |
+| 8 | `! tests/lab/scripts/lab.sh tug status <id>` | The server's answer: five stages, `completed` |
+| 8 | `! tests/lab/scripts/lab.sh tug logs <id>` | The runner's log from the server |
+| 9 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` | The packet-size warning and the `sql_mode` note |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --yes` | `sql_mode … left out of the dump`, then restore ✗ with the F7 explanation |
+| 9 | `! tests/lab/scripts/lab.sh fix-packet` | The "VPS admin" raises `max_allowed_packet` |
+| 9 | `! tests/lab/scripts/lab.sh tug migrate cpanel vps-mysql --definers reown --overwrite --yes` | `completed` |
+| 9 | `! make lab-oracle PORT=13308` | `ORACLE: IDENTICAL` (MariaDB 10.6 → MySQL 8.4) |
