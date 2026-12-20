@@ -324,3 +324,12 @@ func TestFloatPrecisionWarns(t *testing.T) {
 		t.Fatalf("expected a warning naming orders.ratio, got %+v", f)
 	}
 }
+
+func TestLoadReportsTheDefaultLimit(t *testing.T) {
+	src := baseSource()
+	src.ThreadsRunning = 40
+	f := hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "source.load")
+	if f == nil || f.Severity != Info || !strings.Contains(f.Message, "running 40 queries") || !strings.Contains(f.Message, "more than 48") {
+		t.Fatalf("expected the load and a limit of 48, got %+v", f)
+	}
+}

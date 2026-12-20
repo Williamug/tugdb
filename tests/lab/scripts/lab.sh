@@ -223,6 +223,18 @@ echo "$(basename "$d") interrupted in the middle of its restore"
 REMOTE
 }
 
+# busy-source makes the cPanel source busy, like a shop at its peak, for
+# throttling (F16): `sessions` queries running at once for `seconds`. They run
+# inside the database container, like the website's own, so TugDB counts them
+# as the source's load. It returns at once; the load ends by itself.
+busy-source() {
+  local seconds="${1:-30}" sessions="${2:-40}"
+  say "The cPanel source gets busy: $sessions queries running at once for ${seconds}s"
+  "${COMPOSE[@]}" exec -d -T src-cpanel bash -c "for i in \$(seq $sessions); do mariadb -uroot -proot-pass -e 'SELECT SLEEP($seconds)' >/dev/null & done; wait"
+  sleep 1
+  "${COMPOSE[@]}" exec -T src-cpanel mariadb -uroot -proot-pass -N -e "SHOW GLOBAL STATUS LIKE 'Threads_running'" | awk '{print "Queries running on the source now: " $2}'
+}
+
 # fix-packet does what TugDB asks the VPS admin to do for F7: raise the MySQL
 # 8.4 destination's max_allowed_packet (the lab sets it to 4 MB on purpose).
 fix-packet() {

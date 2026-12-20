@@ -2,7 +2,36 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: FLOAT and DOUBLE in verification, and FLOAT precision (`fix/verify-float-format`)
+## Unreleased: throttling (`feat/throttle`)
+
+**Before:** a migration read the source as fast as it could, however busy the production site was (F16).
+
+**Now:** the runner watches the source and pauses its work there while the source runs more queries than `--max-load`.
+- **Load** is `Threads_running` minus the running connections from the runner's own host, so MyDumper's and verification's queries never count. It is measured every second. Any user may read it, including the cPanel user and an ordinary MySQL 8 user; a user without PROCESS sees exactly its own connections in the process list.
+- **Extract:** MyDumper is frozen (`SIGSTOP`) and continued (`SIGCONT`) after 3 calm seconds. Its sessions get `net_write_timeout=86400`: a frozen client stops reading, and the server's default of 60 seconds would abort its query.
+- **Source row counts, resume's table comparison and verification** wait before each table. `tug verify` has the same `--max-load`.
+- **Limit:** 25 running queries, or 20% above the source's load when the plan ran if that is higher, so a server that is always busy isn't held up from the first second. `--max-load off` disables it.
+- **Visible:** `plan` reports the source's load and the limit; the summary before starting has a `Throttle` line; progress and `tug status` show a pause as it happens; each stage's result says how often and how long it paused.
+- **If the load can't be measured,** the migration runs unthrottled and adds a warning.
+
+**Not used: MyDumper's own `--throttle`.** It lengthens the sleep between queries by microseconds. Under three times its limit, extraction took 0.7 s instead of 0.5 s, and its log never mentioned it.
+
+**New lab helper and guide step:** `lab.sh busy-source [seconds] [sessions]` makes the cPanel source busy. Try-it step 13 walks through a throttled migration; its commands are in the guide's table.
+
+**Verified in the lab:**
+
+| Case | Result |
+|---|---|
+| Story migration as the cPanel user, 40 queries running for 15 s, `--max-load 10` | Paused for the load ("40 queries running": 41 minus TugDB's own measurement), resumed, completed; oracle IDENTICAL |
+| 3,880,020 rows, 75 s of load starting mid-dump | MyDumper frozen (state `T`) with 30 of 256 MiB written, for 77 s (the server's `net_write_timeout` is 60); continued with no errors; row counts, verification and oracle IDENTICAL |
+| 582,020 rows, load arriving during verification | Verification paused 1 min 16 s, then passed |
+| `tug verify` on a MySQL 8.0 source as the ordinary `migrator` user, 20 s of load | Paused 20 s ("31 queries running"), resumed |
+| Crash, then `tug resume` under load | The reused dump's source counts waited 13 s; completed; oracle IDENTICAL |
+| `--max-load off` under load | Summary says off; no pause |
+| 8 workers, `--max-load 2`, no outside load | Never paused: the migration's own queries aren't counted |
+| `make lab-e2e` into MariaDB 11.4 and MySQL 8.4 (default limit, no load) | No pauses; completed; oracle IDENTICAL |
+
+## FLOAT and DOUBLE in verification, and FLOAT precision (PR #17)
 
 **The false alarm.** MySQL and MariaDB print the same FLOAT or DOUBLE with the same digits, but MySQL switches to e-notation for small values sooner: `3.15781e-6` on MySQL is `0.00000315781` on MariaDB. The checksum hashed that text, so a correct MySQL ↔ MariaDB copy of such values failed verification. It was found while testing resume (PR #15), where the oracle said IDENTICAL.
 

@@ -77,7 +77,9 @@ type Reload struct {
 }
 
 // PlanReload compares the destination with the source table by table.
-func PlanReload(ctx context.Context, j *Job, sec Secrets) (*Reload, error) {
+//
+// wait is called before each table is compared (the throttle, F16).
+func PlanReload(ctx context.Context, j *Job, sec Secrets, wait func(context.Context) error) (*Reload, error) {
 	src, err := mysql.Open(ctx, endpointConn("source", j.Source), mysql.Secrets{Password: sec.SourcePassword})
 	if err != nil {
 		return nil, fmt.Errorf("connect to source: %w", err)
@@ -101,7 +103,7 @@ func PlanReload(ctx context.Context, j *Job, sec Secrets) (*Reload, error) {
 	res, err := verify.Compare(ctx,
 		verify.Side{DB: src.DB, Database: j.Source.Database},
 		verify.Side{DB: dst.DB, Database: j.Destination.Database},
-		verify.Options{Level: verify.Checksum, Workers: j.Workers, Tables: j.SourceTables})
+		verify.Options{Level: verify.Checksum, Workers: j.Workers, Tables: j.SourceTables, Wait: wait})
 	if err != nil {
 		return nil, fmt.Errorf("compare the destination with the source: %w", err)
 	}
@@ -172,7 +174,13 @@ func dumpViews(dir, db string) ([]string, error) {
 // resumeRestore runs the restore of a resumed migration: only what the
 // previous attempt didn't finish is loaded again.
 func (r *Runner) resumeRestore(ctx context.Context, notes []string) (string, error) {
-	rl, err := PlanReload(ctx, &r.job, r.secrets)
+	th := r.throttle("restore")
+	stop := th.Start(ctx)
+	rl, err := PlanReload(ctx, &r.job, r.secrets, th.Wait)
+	stop()
+	if s := th.Summary(); s != "" {
+		notes = append(notes, "comparing with the source "+s)
+	}
 	if err != nil {
 		return "", err
 	}

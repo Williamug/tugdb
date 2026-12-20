@@ -463,6 +463,53 @@ ORACLE: IDENTICAL
 
 `tug resume` refuses a migration that completed or is still running, and refuses while a MyDumper or MyLoader from the crashed attempt is still working on the server.
 
+## 13. A busy shop: throttling
+
+Copying a database reads all of it. On a production server at its busiest, that competes with the website. TugDB watches how many queries the source is running and pauses its own work while there are too many.
+
+Start from a clean lab and look at the plan's new line:
+
+```bash
+make lab-reset
+tests/lab/scripts/lab.sh fix-routines
+tug plan cpanel vps-mariadb
+```
+
+```
+  - The source is running 0 queries right now. By default the migration pauses its work on the source while it runs more than 25 (--max-load).
+```
+
+Now make the shop busy (40 queries running at once, for 20 seconds) and start the migration straight away, with a low limit so the pause is certain:
+
+```bash
+tests/lab/scripts/lab.sh busy-source 20 && tug migrate cpanel vps-mariadb --definers reown --max-load 10 --yes
+```
+
+```
+Queries running on the source now: 41
+…
+Throttle     work on the source pauses while it runs more than 10 queries (now: 40; --max-load)
+…
+[2/5] extract   …
+      extract paused: the source is busy (40 queries running; limit 10)
+      resumed: the source is quieter
+[2/5] extract   ✓  …  683.0 KiB staged, 9723 rows, matches source counts; paused 1× for 20s while the source was busy (up to 40 queries running; limit 10)
+```
+
+Three things to notice:
+
+- **40, not 41.** The server was running 41 queries; one was TugDB's own measurement. MyDumper's and verification's queries are never counted, or the migration would pause itself.
+- **MyDumper was frozen, not stopped.** It continued where it was, 3 seconds after the load ended. The copy is still checked row by row as always.
+- **The default adapts.** Without `--max-load`, the limit is 25, or 20% above the load the plan saw. Here the plan saw 40, so the default would have been 48, and nothing would have paused. A server that's always this busy isn't held up from the first second.
+
+The independent checker:
+
+```bash
+make lab-oracle
+```
+
+`--max-load off` reads the source at full speed however busy it is; the summary says so.
+
 ## Start over or stop
 
 | Command | Does |
@@ -476,7 +523,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion, step 12 with resume). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion, step 12 with resume, step 13 with throttling). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -519,3 +566,8 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 12 | `! tests/lab/scripts/lab.sh tug status <id>` | `restore …`, `the runner process stopped unexpectedly`, `tug resume <id>` |
 | 12 | `! tests/lab/scripts/lab.sh tug resume <id> --yes` | `dump from attempt 1 reused`, `resumed: N table(s) complete and kept, M reloaded (…)`, `content identical`, `completed` |
 | 12 | `! make lab-oracle` | `foreign keys identical`, `indexes identical (10)`, `ORACLE: IDENTICAL` |
+| 13 | `! make lab-reset` | Lab back at the start |
+| 13 | `! tests/lab/scripts/lab.sh fix-routines` | The "hosting provider" grants the permission |
+| 13 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mariadb` | `The source is running 0 queries right now … more than 25 (--max-load)` |
+| 13 | `! tests/lab/scripts/lab.sh busy-source 20 && tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --max-load 10 --yes` | `Queries running on the source now: 41`, `extract paused: the source is busy (40 queries running; limit 10)`, `resumed`, `paused 1× for …`, `completed` |
+| 13 | `! make lab-oracle` | `ORACLE: IDENTICAL` |

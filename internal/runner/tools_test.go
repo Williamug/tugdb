@@ -247,3 +247,14 @@ func TestTargetMode(t *testing.T) {
 		t.Errorf("empty: got %q", got)
 	}
 }
+
+func TestDefaultsFileSessionVariables(t *testing.T) {
+	mode := DataSQLMode
+	got := DefaultsFile("mydumper", Endpoint{}, "", &mode, "net_write_timeout=86400")
+	if !strings.Contains(got, "[mydumper_session_variables]\nSQL_MODE='"+mode+"'\nnet_write_timeout=86400\n") {
+		t.Errorf("session variables: %q", got)
+	}
+	if got := DefaultsFile("myloader", Endpoint{}, "", nil, "a=1"); !strings.Contains(got, "[myloader_session_variables]\na=1\n") {
+		t.Errorf("session variables without sql_mode: %q", got)
+	}
+}

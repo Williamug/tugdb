@@ -54,6 +54,9 @@ func newStatusCmd(e *env) *cobra.Command {
 					renderStage(e.out, i+1, len(st.Stages), s)
 				}
 			}
+			if st.Status == runner.StatusRunning && st.Throttled != "" {
+				fmt.Fprintf(e.out, "      %s\n", st.Throttled)
+			}
 			if st.Status != runner.StatusRunning {
 				renderResult(e.out, st)
 			}

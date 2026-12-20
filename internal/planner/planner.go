@@ -11,6 +11,7 @@ import (
 
 	"github.com/williamug/tugdb/internal/database"
 	"github.com/williamug/tugdb/internal/engines"
+	"github.com/williamug/tugdb/internal/throttle"
 )
 
 // Severity ranks a finding.
@@ -91,6 +92,7 @@ func Assess(in Input) *Assessment {
 		checkConsistency,
 		checkChunking,
 		checkFloats,
+		checkLoad,
 		checkServerSettings,
 		checkCDCReadiness,
 		checkDefiners,
@@ -312,6 +314,14 @@ func checkFloats(in Input, a *Assessment) {
 			fmt.Sprintf("%d FLOAT column(s) will be copied to 6 significant digits; values with more digits are rounded (0.14430007 becomes 0.1443): %s.", n, summarize(in.Source.FloatColumns, 5)),
 			"Every logical dump (MyDumper, mysqldump) does this. Verification compares FLOAT at those 6 digits. If the extra digits matter, change the columns to DOUBLE on the source before migrating.")
 	}
+}
+
+// checkLoad reports the source's load and the default throttle limit (F16).
+func checkLoad(in Input, a *Assessment) {
+	n := in.Source.ThreadsRunning
+	a.add(Info, "source.load",
+		fmt.Sprintf("The source is running %d quer%s right now. By default the migration pauses its work on the source while it runs more than %d (--max-load).", n, map[bool]string{true: "y", false: "ies"}[n == 1], throttle.Limit(n)),
+		"")
 }
 
 func checkServerSettings(in Input, a *Assessment) {

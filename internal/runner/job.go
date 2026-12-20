@@ -63,6 +63,9 @@ type Job struct {
 
 	Workers  int    `json:"workers"`
 	LockMode string `json:"lock_mode"`
+	// MaxLoad pauses work on the source while it runs more queries than
+	// this, not counting the migration's own (F16); 0 is off.
+	MaxLoad int `json:"max_load,omitempty"`
 	// SkipDDLLocks and NonTransactional adjust MyDumper's locking (F24).
 	SkipDDLLocks     bool   `json:"skip_ddl_locks,omitempty"`
 	NonTransactional bool   `json:"non_transactional,omitempty"`
@@ -119,6 +122,9 @@ type State struct {
 	Error        string       `json:"error,omitempty"`
 	// Attempt counts runs of this migration: 2 and up are resumes (F12).
 	Attempt int `json:"attempt,omitempty"`
+	// Throttled says why work on the source is paused right now (F16), or
+	// is empty.
+	Throttled string `json:"throttled,omitempty"`
 	// PreviousError is why the previous attempt stopped.
 	PreviousError string     `json:"previous_error,omitempty"`
 	StartedAt     time.Time  `json:"started_at"`
@@ -197,6 +203,9 @@ func (j *Job) Validate() error {
 	case "", "checksum", "quick":
 	default:
 		errs = append(errs, fmt.Errorf("unknown verification level %q", j.VerifyLevel))
+	}
+	if j.MaxLoad < 0 {
+		errs = append(errs, errors.New("max load must not be negative"))
 	}
 	if j.Workers < 1 {
 		errs = append(errs, errors.New("workers must be at least 1"))

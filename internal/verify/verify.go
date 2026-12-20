@@ -40,6 +40,9 @@ type Options struct {
 	Workers int    // tables compared in parallel (default 4)
 	// Tables limits the comparison to these tables; empty means every base table on the source.
 	Tables []string
+	// Wait, if set, is called before each table is compared and returns when
+	// the source may be queried again: the migration's throttle (F16).
+	Wait func(context.Context) error
 }
 
 // Result is the outcome of a comparison.
@@ -127,6 +130,11 @@ func Compare(ctx context.Context, src, dst Side, o Options) (*Result, error) {
 	var mu sync.Mutex
 	for i, t := range tables {
 		g.Go(func() error {
+			if o.Wait != nil {
+				if err := o.Wait(gctx); err != nil {
+					return err
+				}
+			}
 			tc, err := compareTable(gctx, src, dst, t, slices.Contains(dstTables, t), o.Level)
 			if err != nil {
 				return fmt.Errorf("table %s: %w", t, err)
