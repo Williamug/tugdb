@@ -54,6 +54,9 @@ type Job struct {
 
 	Source      Endpoint `json:"source"`
 	Destination Endpoint `json:"destination"`
+	// Server products ("mysql", "mariadb"), for cross-flavor adjustments (F25).
+	SourceFlavor      string `json:"source_flavor,omitempty"`
+	DestinationFlavor string `json:"destination_flavor,omitempty"`
 
 	Workers  int    `json:"workers"`
 	LockMode string `json:"lock_mode"`

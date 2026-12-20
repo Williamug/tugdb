@@ -145,6 +145,7 @@ asks before writing to the destination.`,
 			job := &runner.Job{
 				ID: migrate.NewID(now), CreatedAt: now, Version: app.Version,
 				Source: place.Source, Destination: place.Destination,
+				SourceFlavor: string(src.Flavor), DestinationFlavor: string(dst.Flavor),
 				Workers: workers, LockMode: locking.Mode, Definers: definers,
 				SkipDDLLocks: locking.SkipDDLLocks, NonTransactional: locking.NonTransactional,
 				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging, VerifyLevel: verifyLevel,

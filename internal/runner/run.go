@@ -200,6 +200,21 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 }
 
 func (r *Runner) restore(ctx context.Context) (string, error) {
+	var notes []string
+	if r.job.SourceFlavor == "mysql" && r.job.DestinationFlavor == "mariadb" {
+		supported, err := DestinationCollations(ctx, &r.job, r.secrets)
+		if err != nil {
+			return "", err
+		}
+		fixes, err := AdjustSchemaForMariaDB(filepath.Join(r.Dir, DumpDir), func(c string) bool { return supported[strings.ToLower(c)] })
+		if err != nil {
+			return "", fmt.Errorf("adjust the schema for MariaDB: %w. Nothing has been written to the destination yet", err)
+		}
+		if s := fixes.String(); s != "" {
+			r.Log.Info("schema adjusted for MariaDB", "changes", s)
+			notes = append(notes, "MySQL → MariaDB: "+s)
+		}
+	}
 	logPath := filepath.Join(r.Dir, "restore.log")
 	code, err := r.tool(ctx, "myloader", MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir)), logPath)
 	if err != nil {
@@ -218,9 +233,9 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if n > 0 {
-		return fmt.Sprintf("%d trigger(s)/routine(s)/event(s) given back their source sql_mode", n), nil
+		notes = append(notes, fmt.Sprintf("%d trigger(s)/routine(s)/event(s) given back their source sql_mode", n))
 	}
-	return "", nil
+	return strings.Join(notes, "; "), nil
 }
 
 // explainRestoreFailure turns MyLoader errors with a known cause into a
@@ -231,6 +246,8 @@ func explainRestoreFailure(err error, logPath string) error {
 		{"max_allowed_packet", "a row or statement is larger than the destination's max_allowed_packet (F7). Raise it on the destination (SET GLOBAL max_allowed_packet = 1073741824; and in my.cnf), then run the migration again with --overwrite"},
 		{"can't be set to the value of", "the destination rejected a sql_mode value from the source (F18)"},
 		{"definer does not exist", "an object's owner does not exist on the destination (F6); run again with --definers reown"},
+		{"Unknown option 'ENCRYPTION'", "a table is encrypted on MySQL (ENCRYPTION='Y'), which MariaDB writes differently (ENCRYPTED=YES, with a key management plugin) (F25). Decrypt it on the source (ALTER TABLE … ENCRYPTION='N') or set up encryption on the destination and create the table there first"},
+		{"Unknown collation", "the destination doesn't know a collation the dump uses (F25); TugDB replaces MySQL's utf8mb4_0900_ai_ci for views, triggers and routines, but tables need a collation the destination has. Run tug plan for details"},
 	}
 	for _, k := range known {
 		if line, _ := firstMatch(logPath, k.needle); line != "" {

@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/go-sql-driver/mysql v1.11.0
+	github.com/klauspost/compress v1.19.2
 	github.com/spf13/cobra v1.10.2
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/crypto v0.62.0
