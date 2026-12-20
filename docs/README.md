@@ -8,7 +8,8 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 
 | If you want to… | Read |
 |---|---|
-| Install TugDB and run a migration | [Getting started](guides/getting-started.md) |
+| **Try it yourself on your laptop (start here)** | [Try TugDB yourself](guides/try-it.md) |
+| Install TugDB and run a migration on real servers | [Getting started](guides/getting-started.md) |
 | See it working, step by step, on your laptop | [The lab demo](guides/lab-demo.md) |
 | Look up a command or flag | [CLI reference](reference/cli.md) |
 | Understand what runs on the server | [How the runner works](reference/runner.md) |

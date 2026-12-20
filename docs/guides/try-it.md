@@ -1,0 +1,243 @@
+# Try TugDB yourself
+
+This guide takes about 15 minutes: you move a real database from a pretend cPanel host to a pretend VPS by typing `tug` commands yourself. Everything runs in Docker on your Mac, and nothing touches a real server.
+
+**The story:** you have a shop app on cPanel shared hosting (MariaDB 10.6) and you're moving it to your own VPS (MariaDB 11.4). Years ago a different database user, `acct_olddev`, created some views, a trigger and stored routines. Those details are what break ordinary migrations.
+
+**The pretend world (the "lab"):**
+
+```
+ your Mac ──SSH──▶ "VPS" (has MyDumper) ──▶ "cPanel" MariaDB 10.6   (source: cpanel)
+   tug                  runner          ──▶ VPS MariaDB 11.4       (destination: vps-mariadb)
+                                        ──▶ VPS MySQL 8.4          (destination: vps-mysql)
+```
+
+You type commands on your Mac. TugDB copies itself to the VPS and does the work there, so the data never passes through your Mac. Real migrations work the same way.
+
+---
+
+## 0. One-time setup
+
+You need Homebrew and Go. If Docker isn't running yet:
+
+```bash
+brew install colima docker docker-compose   # skip if already installed
+colima start --cpu 4 --memory 6 --disk 60   # after a reboot: just `colima start`
+```
+
+Then, in the TugDB folder:
+
+```bash
+cd ~/sites/dbshift
+make lab-up        # starts the pretend servers (first time: ~5 min, downloads ~2 GB)
+make lab-seed      # fills the cPanel database with awkward test data
+make lab-connect   # builds tug and registers three connections: cpanel, vps-mariadb, vps-mysql
+make lab-reset     # puts the story at its starting point
+```
+
+## 1. Point `tug` at the lab
+
+```bash
+source tests/lab/env.sh
+```
+
+From now on, **in this terminal window**, `tug` uses the lab's settings and passwords instead of your real ones. If you open a new window, run this line again there.
+
+```bash
+tug connection list
+```
+
+```
+NAME         TYPE        ADDRESS                                DATABASE   USER       TLS
+cpanel       ssh-tunnel  src-cpanel:3306 via deploy@127.0.0.1   acct_shop  acct_user  preferred
+vps-mariadb  ssh-tunnel  dst-mariadb:3306 via deploy@127.0.0.1  acct_shop  restorer   preferred
+vps-mysql    ssh-tunnel  dst-mysql:3306 via deploy@127.0.0.1    acct_shop  restorer   preferred
+```
+
+## 2. Ask TugDB whether the move will work
+
+```bash
+tug plan cpanel vps-mariadb
+```
+
+This only reads; nothing is changed. The important part is at the top:
+
+```
+Blockers:
+  - The source user cannot read the definition of: function fn_order_total, procedure sp_customer_count.
+    They would be lost or break the restore.
+    → Connect as the account that owns them (their DEFINER), or grant ... SELECT on mysql.proc (MariaDB) / SUPER.
+...
+Assessment: NOT feasible (1 blocker(s)).
+```
+
+**What this means:** your cPanel user isn't allowed to read the code of two stored routines that `acct_olddev` wrote. An ordinary `mydumper | myloader` script would run, crash near the end, and silently drop those routines. TugDB spots this before anything moves.
+
+The warnings below the blockers are real too. The one about `acct_olddev` comes back in step 4.
+
+## 3. Try to migrate anyway
+
+```bash
+tug migrate cpanel vps-mariadb
+```
+
+```
+Error: not migrating: the plan has 1 blocker(s)
+```
+
+TugDB won't start a migration it knows will break.
+
+## 4. Fix the problem, as the hint says
+
+On real hosting you would ask the provider for the permission. In the lab, this command plays the provider:
+
+```bash
+tests/lab/scripts/lab.sh fix-routines
+```
+
+Try again:
+
+```bash
+tug migrate cpanel vps-mariadb
+```
+
+```
+Error: some views, triggers or routines are owned by accounts missing on the destination.
+Choose: --definers reown (the restore user owns them; recommended) or --definers keep (...)
+```
+
+**What this means:** the trigger and routines belong to `acct_olddev`, a user that doesn't exist on the VPS. Copied as they are, the data looks perfect, but every new order fails with "the user specified as a definer does not exist". TugDB makes you choose. `reown` makes the VPS's own user the owner.
+
+## 5. Migrate
+
+```bash
+tug migrate cpanel vps-mariadb --definers reown
+```
+
+TugDB shows what it's about to do and asks first:
+
+```
+Source       cpanel: mariadb 10.6.28, 20.8 MiB, 10 tables
+Destination  vps-mariadb: mariadb 11.4.14
+Runs on      deploy@127.0.0.1:2222: the destination server (default): the data does not pass through this computer
+Snapshot     NOT consistent: no RELOAD privilege and non-InnoDB tables, ... Stop the application's writes first
+Objects      views, triggers, routines and events included; owners: re-owned by the destination user
+...
+Start the migration? [y/N]
+```
+
+Type `y` and press Enter:
+
+```
+Deploying the runner to deploy@127.0.0.1:2222…
+Migration mig-20261220-061146-383b started on deploy@127.0.0.1:2222.
+
+[1/5] preflight ✓  0s  mydumper 1.0.19, myloader 1.0.19
+[2/5] extract   ✓  200ms  683.4 KiB staged, 9722 rows, matches source counts
+[3/5] restore   ✓  600ms
+[4/5] verify    ✓  0s  10 tables, 9722 rows, all objects present (quick check)
+[5/5] cleanup   ✓  0s  staged dump deleted
+
+Verification (quick): passed
+Migration mig-20261220-061146-383b completed.
+```
+
+What each stage did, on the VPS:
+
+| Stage | What happened |
+|---|---|
+| preflight | Checked that MyDumper is installed and recent, that both databases are reachable **from the VPS**, and that there's disk space |
+| extract | Dumped the cPanel database to the VPS disk, then checked the dump holds exactly as many rows as the source |
+| restore | Loaded it into MariaDB 11.4 |
+| verify | Compared both sides: same tables, views, triggers, routines and foreign keys, exact row counts, and every owner exists |
+| cleanup | Deleted the temporary dump |
+
+"Completed" means verification passed. If anything differs, TugDB says **FAILED** and shows the difference.
+
+## 6. Check it with your own eyes
+
+```bash
+tests/lab/scripts/lab.sh sql dst-mariadb "SELECT COUNT(*) FROM orders"
+```
+
+Now use the migrated database the way the shop app would. Inserting an order fires the trigger, the part that breaks after a careless migration:
+
+```bash
+tests/lab/scripts/lab.sh sql dst-mariadb "INSERT INTO orders (id,customer_id,total,status) VALUES (1,1,10,'new'); SELECT id, note FROM orders WHERE id=1"
+```
+
+```
+| id | note               |
+|  1 | created by trigger |
+```
+
+For a full second opinion, a separate checker program compares every row and object on both sides:
+
+```bash
+make lab-oracle
+```
+
+The last line should say `ORACLE: IDENTICAL`. (Your test order above is the one exception: delete it, or re-run step 7, and it matches again.)
+
+To browse the data in a GUI (TablePlus, DBeaver, Sequel Ace): host `127.0.0.1`, user `root`, password `root-pass`, port `13306` for cPanel and `13309` for the VPS MariaDB.
+
+## 7. Run it again: TugDB protects existing data
+
+```bash
+tug migrate cpanel vps-mariadb --definers reown
+```
+
+```
+Error: the destination database already has tables: pass --overwrite to replace the tables being migrated (other tables are left alone)
+```
+
+You have to say so explicitly:
+
+```bash
+tug migrate cpanel vps-mariadb --definers reown --overwrite
+```
+
+## 8. Close the laptop halfway: detaching
+
+Real migrations take hours, and the work runs on the server, not your Mac. Press **Ctrl-C** while one is running and only your view stops; the migration carries on. You can also start one in the background:
+
+```bash
+tug migrate cpanel vps-mariadb --definers reown --overwrite --yes --detach
+```
+
+Then check on it whenever you like:
+
+```bash
+tug status                    # all migrations
+tug status <id>               # one migration (copy the id from the line above)
+tug status <id> --follow      # watch it live until it finishes
+tug logs <id>                 # TugDB's log on the server
+tug logs <id> --tool extract  # MyDumper's own output
+```
+
+The lab data copies in a second. To have time to press Ctrl-C mid-way, make the database about 180 MB first with `make lab-seed SCALE=100`, then run `make lab-reset` and do steps 4 and 5 again.
+
+## 9. Something TugDB refuses (for now)
+
+```bash
+tug migrate cpanel vps-mysql --definers reown
+```
+
+```
+Error: the source sql_mode has values MySQL 8 rejects (F18); migrating into MySQL 8 from this source is not supported yet
+```
+
+An ordinary script crashes partway through this migration. TugDB says no up front.
+
+---
+
+## Start over or stop
+
+| Command | Does |
+|---|---|
+| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied |
+| `make lab-e2e` | Steps 4–6 in one go, with no questions (what we run to check TugDB still works) |
+| `make lab-down` | Deletes the pretend servers and their data |
+| `colima stop` | Stops Docker and frees the memory |
+
+Next: [Getting started](getting-started.md) is the same flow against your own real servers. [The lab demo](lab-demo.md) is a narrated version that also shows the "20-line script" failing. [How the runner works](../reference/runner.md) covers what happens on the server.

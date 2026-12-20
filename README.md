@@ -20,14 +20,7 @@ Anyone can copy a database with `mydumper | ssh | myloader`. What that script ca
 
 ## See it in practice
 
-A full cPanel → VPS world runs in Docker on your laptop:
-
-```bash
-make lab-up && make lab-seed && PAUSE=1 make lab-demo
-make lab-e2e        # a real migration through the runner, checked by an independent oracle
-```
-
-Walkthrough: [docs/guides/lab-demo.md](docs/guides/lab-demo.md).
+Move a pretend cPanel database to a pretend VPS yourself, in Docker on your laptop, in about 15 minutes: **[Try TugDB yourself](docs/guides/try-it.md)**.
 
 ## Security, built in
 

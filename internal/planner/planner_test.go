@@ -134,17 +134,6 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
-func TestNativeFallbackIsExplicit(t *testing.T) {
-	tools := engines.Toolset{"mysqldump": {Found: true}, "mysql": {Found: true}}
-	a := Assess(Input{Source: baseSource(), Destination: baseDest(), Tools: tools})
-	if a.Strategy != StrategyLogicalNative {
-		t.Fatalf("strategy = %s", a.Strategy)
-	}
-	if hasCode(a, "strategy.fallback") == nil {
-		t.Error("falling back to a slower strategy must be reported")
-	}
-}
-
 func TestCrossFlavorWarns(t *testing.T) {
 	dst := baseDest()
 	dst.Flavor = database.FlavorMariaDB
@@ -160,8 +149,10 @@ func TestMissingLocalToolsDoNotBlock(t *testing.T) {
 	if !a.Feasible {
 		t.Fatalf("tools belong on the runner, not this machine; got %+v", a.Findings)
 	}
-	if f := hasCode(a, "strategy.tools_not_local"); f == nil || f.Severity != Warning {
-		t.Fatalf("expected warning, got %+v", f)
+	for _, code := range []string{"strategy.tools_not_local", "strategy.fallback"} {
+		if f := hasCode(a, code); f != nil {
+			t.Fatalf("local tools are irrelevant since the runner exists; got %+v", f)
+		}
 	}
 }
 

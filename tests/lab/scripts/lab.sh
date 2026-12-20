@@ -86,13 +86,63 @@ chaos() {
 
 shell() { "${SSH[@]}"; }
 
+# sql runs a query as root in acct_shop on a lab server, e.g.
+#   lab.sh sql dst-mariadb "SELECT COUNT(*) FROM orders"
+# Without a query it opens an interactive client.
+sql() {
+  local server="${1:?usage: lab.sh sql src-cpanel|dst-mariadb|dst-mysql [query]}" client=mariadb
+  shift
+  case "$server" in dst-mysql|src-mysql) client=mysql ;; esac
+  if [ $# -eq 0 ]; then
+    "${COMPOSE[@]}" exec "$server" "$client" -uroot -proot-pass acct_shop
+  else
+    "${COMPOSE[@]}" exec -T "$server" "$client" -uroot -proot-pass --table acct_shop -e "$*"
+  fi
+}
+
 down() { "${COMPOSE[@]}" down -v; }
 
-# tug runs the TugDB CLI against the lab with an isolated home and the lab's SSH trust.
+# tug runs the TugDB CLI against the lab: isolated home, the lab's SSH trust
+# and the lab passwords (the same settings as `source tests/lab/env.sh`).
 tug() {
   export TUGDB_HOME="$LAB/.secrets/tug-home"
   export TUGDB_SSH_KNOWN_HOSTS="$SECRETS/known_hosts"
+  export TUGDB_CPANEL_PASSWORD=cpanel-pass TUGDB_CPANEL_DIRECT_PASSWORD=cpanel-pass
+  export TUGDB_VPS_MARIADB_PASSWORD=restorer-pass TUGDB_VPS_MYSQL_PASSWORD=restorer-pass
   "$(pwd)/bin/tug" "$@"
+}
+
+# connect registers the lab connections that are not registered yet. (A
+# connection used by a recorded migration can't be removed, so existing ones
+# are kept as they are.)
+connect() {
+  local key="$SECRETS/id_ed25519" via=(--ssh-host 127.0.0.1 --ssh-port 2222 --ssh-user deploy)
+  local have
+  have="$(tug connection list 2>/dev/null | awk 'NR>1 {print $1}')"
+  say "Registering the lab connections (all reached through the VPS over SSH)"
+  add() {
+    if grep -qx "$1" <<<"$have"; then echo "Connection \"$1\" already registered."; return; fi
+    tug connection add "$@" "${via[@]}" --ssh-key "$key"
+  }
+  add cpanel      --host src-cpanel  --database acct_shop --user acct_user
+  add vps-mariadb --host dst-mariadb --database acct_shop --user restorer
+  add vps-mysql   --host dst-mysql   --database acct_shop --user restorer
+}
+
+# reset puts the lab back to the story's start: routines unreadable to the
+# migration user (failure F17) and empty destinations.
+reset() {
+  say "Resetting: cPanel user can't read routine code; destinations emptied"
+  "${COMPOSE[@]}" exec -T src-cpanel mariadb -uroot -proot-pass -e "REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.10'; REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.20';" 2>/dev/null || true
+  "${COMPOSE[@]}" exec -T dst-mariadb mariadb -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop" 2>/dev/null
+  "${COMPOSE[@]}" exec -T dst-mysql   mysql   -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop" 2>/dev/null
+}
+
+# fix-routines does what `tug plan` asks the hosting provider to do for F17:
+# let the migration user read routine definitions.
+fix-routines() {
+  say "Hosting provider grants acct_user read access to routine definitions"
+  "${COMPOSE[@]}" exec -T src-cpanel mariadb -uroot -proot-pass -e "GRANT SELECT ON mysql.proc TO 'acct_user'@'172.30.0.10'; GRANT SELECT ON mysql.proc TO 'acct_user'@'172.30.0.20';"
 }
 
 "$@"

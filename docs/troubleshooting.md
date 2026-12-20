@@ -12,6 +12,7 @@
 | `no terminal for a password prompt` | Running from a script. | Use `--password-stdin`, `--no-password`, or `TUGDB_<NAME>_PASSWORD`. |
 | `write credential store …` | No keychain on this machine (common on headless Linux). | Set `TUGDB_<NAME>_PASSWORD` instead. |
 | `connection "x" already exists` | A connection with that name exists. | `tug connection remove x`, then add it again. |
+| `connection "x" is used by recorded migrations` | Migration history refers to it, so it can't be removed. | Keep it, or add the changed settings under a new name. |
 | `plan` exits with code 2 | The plan found blockers. | Read the Blockers section; each one has a fix (→). |
 | `the destination database already has tables: pass --overwrite` | The destination isn't empty. | Check it's the right database, then add `--overwrite`. |
 | `… owned by accounts missing on the destination. Choose: --definers …` | Views, triggers or routines belong to a user that doesn't exist there. | `--definers reown` in almost every case. |
