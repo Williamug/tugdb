@@ -201,18 +201,19 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 
 func (r *Runner) restore(ctx context.Context) (string, error) {
 	var notes []string
-	if r.job.SourceFlavor == "mysql" && r.job.DestinationFlavor == "mariadb" {
+	mariadb := r.job.SourceFlavor == "mysql" && r.job.DestinationFlavor == "mariadb"
+	if mariadb || len(r.job.CollationMap) > 0 {
 		supported, err := DestinationCollations(ctx, &r.job, r.secrets)
 		if err != nil {
 			return "", err
 		}
-		fixes, err := AdjustSchemaForMariaDB(filepath.Join(r.Dir, DumpDir), func(c string) bool { return supported[strings.ToLower(c)] })
+		fixes, err := AdjustSchema(filepath.Join(r.Dir, DumpDir), mariadb, func(c string) bool { return supported[strings.ToLower(c)] }, r.job.CollationMap)
 		if err != nil {
 			return "", fmt.Errorf("adjust the schema for MariaDB: %w. Nothing has been written to the destination yet", err)
 		}
 		if s := fixes.String(); s != "" {
-			r.Log.Info("schema adjusted for MariaDB", "changes", s)
-			notes = append(notes, "MySQL → MariaDB: "+s)
+			r.Log.Info("schema adjusted", "changes", s)
+			notes = append(notes, "schema adjusted: "+s)
 		}
 	}
 	logPath := filepath.Join(r.Dir, "restore.log")
@@ -226,6 +227,10 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 		failure = fmt.Errorf("myloader exited with code %d", code)
 	}
 	if failure != nil {
+		if line, _ := firstMatch(logPath, "Duplicate entry"); line != "" && len(r.job.CollationMap) > 0 {
+			line = line[strings.Index(line, "Duplicate entry"):]
+			return "", fmt.Errorf("a unique index treats two values as equal under the converted collation that the source kept apart (--convert-collations, F28): %s. Change one of the values on the source, or migrate into a server that has the original collation (see restore.log)", strings.TrimSpace(line))
+		}
 		return "", explainRestoreFailure(failure, logPath)
 	}
 	n, err := RestoreObjectModes(ctx, &r.job, r.secrets)

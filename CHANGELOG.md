@@ -2,7 +2,34 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: `plan` catches routines the source user can't see (`fix/plan-invisible-routines`)
+## Unreleased: converting MySQL 8 collations for older MariaDB (`feat/convert-collations`)
+
+**Before:** a MySQL 8 database in `utf8mb4_0900_ai_ci` (MySQL 8's default) could not go into MariaDB before 11.4.5, which lacks that collation. `plan` blocked, with only "convert the tables yourself" as advice (F28).
+
+**Now:**
+- **`plan` explains the options:** a destination that has the collation (MariaDB 11.4.5+ or MySQL), changing the collation on the source, or `--convert-collations`. It also says exactly what converting changes.
+- **New opt-in flag `--convert-collations`** (on `plan` and `migrate`). Tables and columns are converted on the destination: `utf8mb4_0900_ai_ci` → `utf8mb4_unicode_520_nopad_ci`, and `utf8mb4_0900_bin` → `utf8mb4_nopad_bin`.
+  - Only the schema files of the dump are rewritten. Data is copied unchanged and verified as usual.
+  - `migrate` prints the conversion in its summary before asking to start.
+- **A clear failure for collisions:** if two values the source kept apart become equal in a unique index, the restore stops with `a unique index treats two values as equal under the converted collation…`, naming the value and key.
+- **Other 0900 collations** (case-sensitive, language-specific) stay blocked: there is no faithful equivalent.
+
+**How the collation was chosen:** I compared the collation weight of all 63,454 BMP characters on MySQL 8.0 and MariaDB (SP-08 finding 29).
+- Only `utf8mb4_unicode_520_nopad_ci` makes almost nothing collide: 2 characters (U+06DE and U+108D, which MariaDB ignores). MariaDB 11's `uca1400_nopad_ai_ci` merges 159 and `unicode_nopad_ci` 43.
+- Every pair of ASCII and Latin-1/Extended characters compares the same, and accented Latin and Greek letters sort the same.
+- Differences: Ukrainian І/Ї become distinct, `` ` `` and `^` sort differently, and about 2,300 rarer characters, mostly added to Unicode after 5.2, become distinct.
+- The usual `utf8mb4_unicode_520_ci` was ruled out: it is PAD SPACE, so `'a'` and `'a '` would collide where MySQL keeps them apart.
+
+**Change to F25 (PR #10):** the connection collation of views, triggers and routines now uses the same mapping: `utf8mb4_unicode_520_nopad_ci`, not `utf8mb4_uca1400_ai_ci` / `utf8mb4_unicode_520_ci`. Language-specific `utf8mb4_*_0900_ai_ci` connection collations, which were mapped to a root collation before, now stop the migration instead, because there is no faithful equivalent.
+
+**Verified in the lab:** a scratch MySQL 8.0 database in `utf8mb4_0900_ai_ci` with `'a'` and `'a '` in one unique key, accents, ß, Cyrillic, emoji, a `utf8mb4_0900_bin` column, a foreign key, a view and a trigger, migrated into MariaDB 10.6.
+- Without the flag: the blocker with the options, and `migrate` refuses.
+- With it: completed. Checksums and the oracle both reported IDENTICAL. `'a'` and `'a '` are still distinct rows, and the view and trigger work.
+- A pair differing only by U+06DE: the restore stopped with the explanation.
+- Into MariaDB 11.4.14, which has the 0900 collations: the flag changes nothing.
+- The standard end-to-end runs into MariaDB 11.4 and MySQL 8.4: IDENTICAL.
+
+## `plan` catches routines the source user can't see (PR #11)
 
 **Before:** a source user without EXECUTE, SHOW_ROUTINE / SHOW CREATE ROUTINE or global SELECT sees no stored routines; the server returns an empty list, not an error (F23). `plan` therefore reported nothing to copy and said feasible. The migration copied everything else, then failed verification at the very end ("can't check routines").
 

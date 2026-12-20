@@ -57,6 +57,9 @@ type Job struct {
 	// Server products ("mysql", "mariadb"), for cross-flavor adjustments (F25).
 	SourceFlavor      string `json:"source_flavor,omitempty"`
 	DestinationFlavor string `json:"destination_flavor,omitempty"`
+	// CollationMap converts table and column collations the destination
+	// lacks (--convert-collations, F28): source collation → destination's.
+	CollationMap map[string]string `json:"collation_map,omitempty"`
 
 	Workers  int    `json:"workers"`
 	LockMode string `json:"lock_mode"`
@@ -180,6 +183,11 @@ func (j *Job) Validate() error {
 	case DefinersKeep, DefinersReown:
 	default:
 		errs = append(errs, fmt.Errorf("unknown definer mode %q", j.Definers))
+	}
+	for from, to := range j.CollationMap {
+		if !identPattern.MatchString(from) || !identPattern.MatchString(to) {
+			errs = append(errs, fmt.Errorf("invalid collation mapping %q → %q", from, to))
+		}
 	}
 	switch j.VerifyLevel {
 	case "", "checksum", "quick":

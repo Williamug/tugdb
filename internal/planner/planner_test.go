@@ -279,3 +279,36 @@ func TestStripRemovedModes(t *testing.T) {
 		}
 	}
 }
+
+// F28: MySQL 8's default collation on an older MariaDB.
+func TestCollationConversion(t *testing.T) {
+	setup := func() (*database.Inventory, *database.Inventory) {
+		src, dst := baseSource(), baseDest()
+		src.CollationsUsed = []string{"utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci"}
+		dst.Flavor = database.FlavorMariaDB
+		dst.CollationsSupported = []string{"utf8mb4_unicode_ci", "utf8mb4_unicode_520_ci", "utf8mb4_unicode_520_nopad_ci"}
+		return src, dst
+	}
+	src, dst := setup()
+	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
+	f := hasCode(a, "compat.collation")
+	if f == nil || f.Severity != Blocker || !strings.Contains(f.Hint, "--convert-collations") || !strings.Contains(f.Hint, "utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci") {
+		t.Fatalf("expected a blocker offering the conversion, got %+v", a.Findings)
+	}
+
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), ConvertCollations: true})
+	if hasCode(a, "compat.collation") != nil || !a.Feasible {
+		t.Fatalf("conversion agreed, still blocked: %+v", a.Findings)
+	}
+	if f := hasCode(a, "compat.collation_converted"); f == nil || f.Severity != Warning || !strings.Contains(f.Message, "utf8mb4_unicode_520_nopad_ci") {
+		t.Fatalf("expected a warning naming the conversion, got %+v", a.Findings)
+	}
+
+	// No faithful equivalent: blocked even with the flag.
+	src, dst = setup()
+	src.CollationsUsed = []string{"utf8mb4_0900_as_cs"}
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), ConvertCollations: true})
+	if f := hasCode(a, "compat.collation"); f == nil || f.Severity != Blocker || strings.Contains(f.Hint, "--convert-collations") {
+		t.Fatalf("expected a plain blocker, got %+v", a.Findings)
+	}
+}
