@@ -126,19 +126,33 @@ func MyDumperArgs(j *Job, defaultsFile, outDir string) []string {
 }
 
 // MyLoaderArgs builds the restore command.
-func MyLoaderArgs(j *Job, defaultsFile, dumpDir string) []string {
+//
+// schemaAdjusted: TugDB rewrote the dump's schema files (MySQL → MariaDB,
+// --convert-collations), so MyLoader's comparison with the checksums MyDumper
+// took on the source fails by design and is skipped; TugDB's own
+// verification checks the result instead.
+func MyLoaderArgs(j *Job, defaultsFile, dumpDir string, schemaAdjusted bool) []string {
 	args := []string{
 		"--defaults-file", defaultsFile,
 		"--directory", dumpDir,
 		"--database", j.Destination.Database,
 		"--threads", strconv.Itoa(j.Workers),
 		"--verbose", "2",
+		// Write the restore to the destination's binary log like any other
+		// change: its replicas and point-in-time recovery depend on it. By
+		// default MyLoader turns logging off, which needs SUPER or BINLOG
+		// ADMIN; an ordinary user gets a warning and exit code 1 for a
+		// complete restore (F29).
+		"--enable-binlog",
 	}
 	if j.Overwrite {
 		args = append(args, "--drop-table=DROP")
 	}
 	if j.Definers == DefinersReown {
 		args = append(args, "--skip-definer")
+	}
+	if schemaAdjusted {
+		args = append(args, "--checksum", "skip")
 	}
 	return args
 }

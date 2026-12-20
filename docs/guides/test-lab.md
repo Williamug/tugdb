@@ -22,8 +22,9 @@ For a guided tour, start with the [lab demo](lab-demo.md).
 | `make lab-down` | Stop the lab and delete all its data. |
 | `source tests/lab/env.sh` | Make plain `tug` in this terminal use the lab: isolated state folder, lab known_hosts, lab passwords. |
 | `tests/lab/scripts/lab.sh tug …` | The same, for one command. |
-| `tests/lab/scripts/lab.sh sql <server> ["query"]` | Query a lab database as root in `acct_shop` (`src-cpanel`, `dst-mariadb`, `dst-mysql`); no query opens a client. |
+| `tests/lab/scripts/lab.sh sql <server> ["query"]` | Query a lab database as root, in `acct_shop` (`src-cpanel`, `dst-mariadb`, `dst-mysql`) or `shop` (`src-mysql`); qualify the table (`app8.tags`) for another database. No query opens a client. |
 | `tests/lab/scripts/lab.sh fix-routines` | Grant the cPanel user read access to routine code (what `plan` asks the host to do). |
+| `tests/lab/scripts/lab.sh mysql8-app` | Try-it step 11: database `app8` on the MySQL 8.0 source in `utf8mb4_0900_ai_ci` (unique `'a'`/`'a '`, accents, emoji, a `0900_bin` column, foreign key, view, trigger), owned by an ordinary `app_user` (password `app-pass`) who also owns `app8` on the MariaDB 10.6 server; registers `mysql8-app` → `old-mariadb`. Run it again to start the step over. |
 | `tests/lab/scripts/lab.sh fix-packet` | Raise `max_allowed_packet` on the MySQL 8.4 destination to 1 GB (what TugDB asks the VPS admin to do for F7). `reset` puts it back to 4 MB. |
 | `tests/lab/scripts/lab.sh chaos …` | Network faults: `slow`, `fast`, `cut`, `restore`. |
 

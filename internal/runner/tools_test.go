@@ -39,7 +39,7 @@ func TestParseToolVersion(t *testing.T) {
 // Passwords must never reach a command line (spec §23).
 func TestArgsCarryNoPassword(t *testing.T) {
 	j := testJob()
-	all := append(MyDumperArgs(j, "/run/source.cnf", "/run/dump"), MyLoaderArgs(j, "/run/destination.cnf", "/run/dump")...)
+	all := append(MyDumperArgs(j, "/run/source.cnf", "/run/dump"), MyLoaderArgs(j, "/run/destination.cnf", "/run/dump", false)...)
 	for _, a := range all {
 		if strings.Contains(strings.ToLower(a), "password") || a == "-p" {
 			t.Fatalf("argument %q looks like a password option", a)
@@ -57,9 +57,18 @@ func TestArgsCarryNoPassword(t *testing.T) {
 		t.Errorf("myloader args miss overwrite/reown flags: %v", all)
 	}
 	j.Overwrite, j.Definers = false, DefinersKeep
-	l := MyLoaderArgs(j, "x", "y")
+	l := MyLoaderArgs(j, "x", "y", false)
 	if slices.Contains(l, "--drop-table=DROP") || slices.Contains(l, "--skip-definer") {
 		t.Errorf("unexpected flags without overwrite/reown: %v", l)
+	}
+	if !slices.Contains(l, "--enable-binlog") {
+		t.Errorf("the restore must stay in the destination's binary log (F29): %v", l)
+	}
+	if slices.Contains(l, "--checksum") {
+		t.Errorf("MyLoader's checksum skipped on an unchanged dump: %v", l)
+	}
+	if l := MyLoaderArgs(j, "x", "y", true); !slices.Contains(l, "skip") {
+		t.Errorf("checksum not skipped after a schema rewrite: %v", l)
 	}
 }
 

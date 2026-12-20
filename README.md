@@ -16,7 +16,7 @@ Anyone can copy a database with `mydumper | ssh | myloader`, and most of the tim
 - triggers were recreated under different SQL rules, so the application behaves differently afterwards;
 - every row count matches but some rows' content doesn't.
 
-TugDB is built around a **catalogue of 28 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
+TugDB is built around a **catalogue of 29 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
 
 ## How it works
 
@@ -69,7 +69,7 @@ Migration mig-20261220-131743-2c94 completed.
 
 ## What it catches
 
-A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 28 with their state.
+A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 29 with their state.
 
 | Failure | What TugDB does |
 |---|---|

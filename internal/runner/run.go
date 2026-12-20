@@ -201,6 +201,7 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 
 func (r *Runner) restore(ctx context.Context) (string, error) {
 	var notes []string
+	adjusted := false
 	mariadb := r.job.SourceFlavor == "mysql" && r.job.DestinationFlavor == "mariadb"
 	if mariadb || len(r.job.CollationMap) > 0 {
 		supported, err := DestinationCollations(ctx, &r.job, r.secrets)
@@ -212,12 +213,13 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("adjust the schema for MariaDB: %w. Nothing has been written to the destination yet", err)
 		}
 		if s := fixes.String(); s != "" {
+			adjusted = true
 			r.Log.Info("schema adjusted", "changes", s)
 			notes = append(notes, "schema adjusted: "+s)
 		}
 	}
 	logPath := filepath.Join(r.Dir, "restore.log")
-	code, err := r.tool(ctx, "myloader", MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir)), logPath)
+	code, err := r.tool(ctx, "myloader", MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir), adjusted), logPath)
 	if err != nil {
 		return "", err
 	}
