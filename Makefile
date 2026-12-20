@@ -35,7 +35,7 @@ clean:
 # ---- Test lab (tests/lab/README.md) ----
 LAB := tests/lab/scripts/lab.sh
 
-.PHONY: lab-up lab-seed lab-demo lab-baseline lab-e2e lab-oracle lab-shell lab-down
+.PHONY: lab-up lab-seed lab-demo lab-baseline lab-connect lab-reset lab-e2e lab-oracle lab-shell lab-down
 
 lab-up:          ## Start the lab: cPanel + MySQL sources, VPS runner, destinations, fault proxy
 	$(LAB) up
@@ -52,9 +52,15 @@ lab-baseline:    ## Run the "20-line script" migration on the VPS (DST=dst-maria
 lab-oracle:      ## Compare cPanel source with a destination (PORT=13309 mariadb | 13308 mysql)
 	$(LAB) oracle $(or $(PORT),13309)
 
-lab-e2e: build   ## real migration cpanel -> DST through the runner, then the oracle (DST=vps-mariadb|vps-mysql)
-	TUGDB_CPANEL_PASSWORD=cpanel-pass TUGDB_VPS_MARIADB_PASSWORD=restorer-pass TUGDB_VPS_MYSQL_PASSWORD=restorer-pass \
-		tests/lab/scripts/lab.sh tug migrate cpanel $(or $(DST),vps-mariadb) --overwrite --definers reown --yes
+lab-connect: build  ## Register the lab connections cpanel, vps-mariadb, vps-mysql
+	$(LAB) connect
+
+lab-reset:       ## Back to the start: unreadable routines on cPanel, empty destinations
+	$(LAB) reset
+
+lab-e2e: lab-connect  ## Real migration cpanel -> DST through the runner, then the oracle (DST=vps-mariadb|vps-mysql)
+	$(LAB) fix-routines
+	$(LAB) tug migrate cpanel $(or $(DST),vps-mariadb) --overwrite --definers reown --yes
 	$(MAKE) lab-oracle PORT=$(if $(filter vps-mysql,$(DST)),13308,13309)
 
 lab-shell:       ## SSH into the lab VPS

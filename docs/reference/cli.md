@@ -117,8 +117,6 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `settings.sql_mode_removed` | warning | The source `sql_mode` has values MySQL 8 removed |
 | `consistency.non_transactional` | warning | Non-InnoDB tables exist |
 | `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
-| `strategy.fallback` | warning | Only mysqldump/mariadb-dump found locally |
-| `strategy.tools_not_local` | warning | MyDumper isn't installed on this machine |
 | `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
 | `settings.time_zone`, `settings.sql_mode` | note | Server settings differ |
 | `cdc.*` | note | Readiness for live migration (a later release) |

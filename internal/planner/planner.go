@@ -35,7 +35,6 @@ type Strategy string
 const (
 	StrategyNone            Strategy = "none"
 	StrategyLogicalMyDumper Strategy = "logical-parallel"
-	StrategyLogicalNative   Strategy = "logical-native"
 )
 
 // Assessment is the planner's output.
@@ -221,8 +220,8 @@ func checkDestinationState(in Input, a *Assessment) {
 	}
 	if d.DatabaseExists && len(d.Tables) > 0 {
 		a.add(Warning, "destination.not_empty",
-			fmt.Sprintf("Destination database %q already contains %d table(s). Migration will require explicit confirmation before touching it.", d.Database, len(d.Tables)),
-			"Use an empty database, or confirm the overwrite when migrating.")
+			fmt.Sprintf("Destination database %q already contains %d table(s). `tug migrate` will not touch it without --overwrite.", d.Database, len(d.Tables)),
+			"Use an empty database, or pass --overwrite to tug migrate (tables with the same names are replaced).")
 	}
 	if !d.DatabaseExists {
 		a.add(Info, "destination.create_database", fmt.Sprintf("Destination database %q will be created.", d.Database), "")
@@ -320,7 +319,7 @@ func checkDefiners(in Input, a *Assessment) {
 		msg += " They would be created, but fail at runtime with \"the user specified as a definer does not exist\"."
 	}
 	a.add(Warning, "objects.definer_missing", msg,
-		"Create the account(s) on the destination, or have the objects re-owned by the restore user (TugDB will offer this when migrating).")
+		"When migrating, pass --definers reown (the restore user owns them; recommended) or create the account(s) on the destination and pass --definers keep.")
 }
 
 // checkPacketSize catches rows that may exceed the destination's max_allowed_packet (F7).
@@ -367,35 +366,19 @@ func checkRemovedSQLModes(in Input, a *Assessment) {
 	}
 	a.add(Warning, "settings.sql_mode_removed",
 		fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. Dumps that replay the source sql_mode fail on the destination.", strings.Join(removed, ", "), d.Version),
-		"TugDB strips these modes when migrating; hand-written scripts must do the same.")
+		"Not supported yet: `tug migrate` refuses this combination. Migrate into MariaDB, or remove these modes from the source's sql_mode first.")
 }
 
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n/(1<<20)) }
 
 func chooseStrategy(in Input, a *Assessment) {
-	t := in.Tools
-	switch {
-	case t.Has("mydumper") && t.Has("myloader"):
-		a.Strategy = StrategyLogicalMyDumper
-		a.Reasons = append(a.Reasons,
-			"MyDumper/MyLoader found: parallel logical extraction and restore.",
-			"Logical migration only needs a database connection, so it works on shared hosting and managed databases.")
-	case (t.Has("mysqldump") || t.Has("mariadb-dump")) && (t.Has("mysql") || t.Has("mariadb")):
-		a.Strategy = StrategyLogicalNative
-		a.Reasons = append(a.Reasons, "MyDumper/MyLoader not found: falling back to single-threaded native dump and restore.")
-		a.add(Warning, "strategy.fallback",
-			"Using the slower native fallback (mysqldump/mariadb-dump). Large databases will take noticeably longer.",
-			"Install mydumper for parallel migration: https://github.com/mydumper/mydumper")
-	default:
-		// Per ADR 0003 the tools run on the runner server, not on this machine,
-		// so their absence here is not a blocker. Phase 2 checks the runner.
-		a.Strategy = StrategyLogicalMyDumper
-		a.Reasons = append(a.Reasons, "Logical migration only needs a database connection, so it works on shared hosting and managed databases.")
-		a.add(Warning, "strategy.tools_not_local",
-			"MyDumper/MyLoader are not installed on this machine. They are needed on the runner server (usually the destination), which is checked once migration support lands.",
-			"On the destination server, install the official release from https://github.com/mydumper/mydumper/releases (distribution packages such as Ubuntu 24.04's apt mydumper 0.10.1 are years out of date).")
-	}
-	a.Reasons = append(a.Reasons, "Tool detection checked this machine only; Phase 2 will place execution on a server so data does not pass through your computer.")
+	// MyDumper/MyLoader run on the runner server (ADR 0003), which checks them
+	// in preflight, so what is installed on this machine does not matter.
+	a.Strategy = StrategyLogicalMyDumper
+	a.Reasons = append(a.Reasons,
+		"Parallel logical copy with MyDumper/MyLoader, run on a server so the data does not pass through your computer.",
+		"Logical migration only needs a database connection, so it works on shared hosting and managed databases.",
+		"The server needs MyDumper/MyLoader 1.0+ (official releases: https://github.com/mydumper/mydumper/releases); `tug migrate` checks before copying.")
 
 	a.Workers = suggestWorkers(in)
 	if in.Source.Binlog.Enabled {

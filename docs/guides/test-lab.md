@@ -14,11 +14,16 @@ For a guided tour, start with the [lab demo](lab-demo.md).
 | `make lab-seed` | Recreate the test data on both sources. Size ≈ 19 MB + 1.6 MB × `SCALE` (measured): `SCALE=50` ≈ 100 MB, `SCALE=600` ≈ 1 GB. |
 | `make lab-demo` | The narrated demo. `PAUSE=1` to step through. |
 | `make lab-baseline` | Run the "20-line script" migration on the VPS. Options: `DST=dst-mariadb\|dst-mysql`, `VIA=src-cpanel\|toxiproxy`, `EXTRA="mydumper flags"`. |
-| `make lab-e2e` | A real `tug migrate` from cPanel through the runner on the VPS, then the oracle. `DST=vps-mariadb` (default) or `vps-mysql` (refused: F18). |
+| `make lab-connect` | Build `tug` and register the lab connections `cpanel`, `vps-mariadb`, `vps-mysql`. |
+| `make lab-reset` | Back to the story's start: cPanel user can't read routine code (F17), destinations emptied. |
+| `make lab-e2e` | Registers connections, applies the routine fix, then a real `tug migrate` from cPanel through the runner on the VPS, then the oracle. `DST=vps-mariadb` (default) or `vps-mysql` (refused: F18). |
 | `make lab-oracle` | Compare the cPanel source with a destination. `PORT=13309` (MariaDB, default) or `13308` (MySQL). |
 | `make lab-shell` | SSH into the VPS as `deploy`. |
 | `make lab-down` | Stop the lab and delete all its data. |
-| `tests/lab/scripts/lab.sh tug …` | Run TugDB against the lab, with an isolated state folder and the lab's known_hosts. |
+| `source tests/lab/env.sh` | Make plain `tug` in this terminal use the lab: isolated state folder, lab known_hosts, lab passwords. |
+| `tests/lab/scripts/lab.sh tug …` | The same, for one command. |
+| `tests/lab/scripts/lab.sh sql <server> ["query"]` | Query a lab database as root in `acct_shop` (`src-cpanel`, `dst-mariadb`, `dst-mysql`); no query opens a client. |
+| `tests/lab/scripts/lab.sh fix-routines` | Grant the cPanel user read access to routine code (what `plan` asks the host to do). |
 | `tests/lab/scripts/lab.sh chaos …` | Network faults: `slow`, `fast`, `cut`, `restore`. |
 
 ## Layout
