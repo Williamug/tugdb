@@ -217,17 +217,39 @@ tug logs <id> --tool extract  # MyDumper's own output
 
 The lab data copies in a second. To have time to press Ctrl-C mid-way, make the database about 180 MB first with `make lab-seed SCALE=100`, then run `make lab-reset` and do steps 4 and 5 again.
 
-## 9. Something TugDB refuses (for now)
+## 9. Moving to MySQL 8 instead: two more traps
+
+The VPS also runs MySQL 8.4. Moving from MariaDB to MySQL is where hand-written scripts often break:
 
 ```bash
 tug migrate cpanel vps-mysql --definers reown
 ```
 
+The summary has a new line:
+
 ```
-Error: the source sql_mode has values MySQL 8 rejects (F18); migrating into MySQL 8 from this source is not supported yet
+sql_mode     NO_AUTO_CREATE_USER left out of the dump (MySQL 8 rejects it; no effect on data)
 ```
 
-An ordinary script crashes partway through this migration. TugDB says no up front.
+**Trap 1, handled for you:** cPanel's `sql_mode` (a list of rules for how strict the server is) includes a value MySQL 8 deleted. An ordinary dump carries it into every file, and MySQL 8 crashes the restore. TugDB leaves it out, which is safe because that value only ever affected creating users. (If the source used a mode that *does* change behaviour, such as `ORACLE`, `plan` blocks instead.)
+
+Answer `y`. This time it fails at the restore stage:
+
+```
+[3/5] restore   ✗
+      a row or statement is larger than the destination's max_allowed_packet (F7). Raise it on the destination
+      (SET GLOBAL max_allowed_packet = 1073741824; and in my.cnf), then run the migration again with --overwrite
+```
+
+**Trap 2, which needs you:** this MySQL server only accepts statements up to 4 MB, and the shop has 6 MB file attachments. `tug plan cpanel vps-mysql` warned about this in advance. MyLoader itself only says "Lost connection error"; TugDB finds the real cause and tells you the fix. Changing a server setting is the server admin's decision, so TugDB doesn't do it for you. In the lab, this command plays the admin:
+
+```bash
+tests/lab/scripts/lab.sh fix-packet
+tug migrate cpanel vps-mysql --definers reown --overwrite
+make lab-oracle PORT=13308
+```
+
+The migration completes, and the oracle compares cPanel's MariaDB with the VPS's MySQL: `ORACLE: IDENTICAL`.
 
 ---
 
@@ -235,7 +257,7 @@ An ordinary script crashes partway through this migration. TugDB says no up fron
 
 | Command | Does |
 |---|---|
-| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied |
+| `make lab-reset` | Back to step 2: routines unreadable again, destinations emptied, MySQL packet limit back to 4 MB |
 | `make lab-e2e` | Steps 4–6 in one go, with no questions (what we run to check TugDB still works) |
 | `make lab-down` | Deletes the pretend servers and their data |
 | `colima stop` | Stops Docker and frees the memory |

@@ -22,6 +22,8 @@
 | `the source database … is not reachable from this server` | The server can't connect, though your computer may. | On cPanel: *Remote MySQL* → add the server's IP. Otherwise check firewalls and the user's allowed host. |
 | `the dump is incomplete or the source changed during the copy` | MyDumper stopped early, or rows were written during a lock-free copy. | See `tug logs <id> --tool extract`. Without RELOAD, stop the application's writes and run again. |
 | `verification failed: …` | The restore doesn't match the source. | The message lists the difference; `tug logs <id> --tool restore` shows MyLoader's errors. Fix, then rerun with `--overwrite`. |
+| `a row or statement is larger than the destination's max_allowed_packet (F7)` | The destination refuses packets as big as your largest row. `plan` warns about this beforehand. | On the destination: `SET GLOBAL max_allowed_packet = 1073741824;` and set it in `my.cnf` so it survives a restart. Then run again with `--overwrite`. |
+| `The source sql_mode includes ORACLE …` (blocker) | A compatibility mode MySQL 8 no longer has. | Check the objects work without it, remove it from the source's `sql_mode`, or migrate into MariaDB. |
 | `the runner process stopped unexpectedly` | The server rebooted or the process was killed. | Run the migration again with `--overwrite` (resume arrives in Phase 3). |
 
 ## Test lab

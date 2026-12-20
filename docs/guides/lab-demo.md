@@ -117,7 +117,7 @@ Every row and every object is now byte-for-byte identical. A script user would c
 ## Explore on your own
 
 - **Look at the data in a GUI.** Connection details for every server are in the [test lab guide](test-lab.md#servers-and-credentials).
-- **Try the MySQL destination:** `make lab-baseline DST=dst-mysql EXTRA="--sync-thread-lock-mode=NO_LOCK -G -R -E"`. It fails differently: MariaDB's `sql_mode` crashes MyLoader on MySQL 8. Compare with `tests/lab/scripts/lab.sh tug plan cpanel vps-mysql` (register `vps-mysql` like `vps-mariadb`, with `--host dst-mysql`).
+- **Try the MySQL destination:** `make lab-baseline DST=dst-mysql EXTRA="--sync-thread-lock-mode=NO_LOCK -G -R -E"`. The script fails differently: MariaDB's `sql_mode` crashes MyLoader on MySQL 8. TugDB handles that one; see step 9 of [Try TugDB yourself](try-it.md).
 - **Break the network** while the script runs: see [Experiments](test-lab.md#experiments).
 
 ## Reset and clean up

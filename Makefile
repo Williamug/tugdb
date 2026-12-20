@@ -60,6 +60,7 @@ lab-reset:       ## Back to the start: unreadable routines on cPanel, empty dest
 
 lab-e2e: lab-connect  ## Real migration cpanel -> DST through the runner, then the oracle (DST=vps-mariadb|vps-mysql)
 	$(LAB) fix-routines
+	$(if $(filter vps-mysql,$(DST)),$(LAB) fix-packet)
 	$(LAB) tug migrate cpanel $(or $(DST),vps-mariadb) --overwrite --definers reown --yes
 	$(MAKE) lab-oracle PORT=$(if $(filter vps-mysql,$(DST)),13308,13309)
 

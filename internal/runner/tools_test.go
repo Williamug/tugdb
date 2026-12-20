@@ -64,14 +64,35 @@ func TestArgsCarryNoPassword(t *testing.T) {
 }
 
 func TestDefaultsFile(t *testing.T) {
-	got := DefaultsFile("mydumper", Endpoint{Host: "h", Port: 3307, User: "u", TLS: "required"}, `p"a ss#`)
+	got := DefaultsFile("mydumper", Endpoint{Host: "h", Port: 3307, User: "u", TLS: "required"}, `p"a ss#`, nil)
 	for _, want := range []string{"[mydumper]\n", "host=h\n", "port=3307\n", "user=u\n", `password="p\"a ss#"` + "\n", "ssl-mode=VERIFY_IDENTITY\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("defaults file lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(DefaultsFile("x", Endpoint{}, ""), "password") {
+	if strings.Contains(DefaultsFile("x", Endpoint{}, "", nil), "password") {
 		t.Error("empty password written")
+	}
+	if strings.Contains(got, "session_variables") {
+		t.Error("no sql_mode override asked for, but one was written")
+	}
+	mode := "NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION"
+	if got := DefaultsFile("mydumper", Endpoint{}, "", &mode); !strings.Contains(got, "[mydumper_session_variables]\nSQL_MODE='"+mode+"'\n") {
+		t.Errorf("sql_mode override missing:\n%s", got)
+	}
+	empty := ""
+	if got := DefaultsFile("mydumper", Endpoint{}, "", &empty); !strings.Contains(got, "SQL_MODE=''\n") {
+		t.Errorf("an empty override must still be written, or the source mode leaks through:\n%s", got)
+	}
+}
+
+func TestRestoreFailureExplained(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "restore.log")
+	os.WriteFile(log, []byte("WARNING: ERROR 1153: Got a packet bigger than 'max_allowed_packet' bytes\nCRITICAL: ERROR 0: Lost connection error.\n"), 0o600)
+	err := explainRestoreFailure(CheckToolOutput(133, log), log)
+	if err == nil || !strings.Contains(err.Error(), "F7") || !strings.Contains(err.Error(), "SET GLOBAL max_allowed_packet") {
+		t.Errorf("packet failure not explained: %v", err)
 	}
 }
 
@@ -144,9 +165,10 @@ func TestJobValidate(t *testing.T) {
 		t.Fatalf("valid job rejected: %v", err)
 	}
 	j := testJob()
-	j.LockMode, j.Definers, j.Workers, j.Source.Host = "LOCK_ALL", "steal", 0, ""
+	bad := "X'\n[client]\nhost=evil"
+	j.LockMode, j.Definers, j.Workers, j.Source.Host, j.DumpSQLMode = "LOCK_ALL", "steal", 0, "", &bad
 	err := j.Validate()
-	for _, want := range []string{"lock mode", "definer mode", "workers", "source endpoint"} {
+	for _, want := range []string{"lock mode", "definer mode", "workers", "source endpoint", "sql_mode"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Validate error lacks %q: %v", want, err)
 		}

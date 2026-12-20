@@ -144,6 +144,7 @@ asks before writing to the destination.`,
 				Workers: workers, LockMode: lockMode, Definers: definers,
 				Overwrite: opts.Overwrite, KeepStaging: opts.KeepStaging,
 				SourceBytes: src.TotalBytes(),
+				DumpSQLMode: dumpSQLMode(src, dst),
 				HasRoutines: src.Procedures+src.Functions+src.Events > 0, HasTriggers: src.Triggers > 0, HasViews: src.Views > 0,
 			}
 			for _, t := range src.Tables {
@@ -194,6 +195,10 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 		runner.DefinersKeep:  "kept as on the source",
 		runner.DefinersReown: "re-owned by the destination user",
 	}[definers])
+	if m := dumpSQLMode(src, dst); m != nil {
+		_, dropped := planner.StripRemovedModes(src.SQLMode)
+		fmt.Fprintf(w, "sql_mode     %s left out of the dump (MySQL 8 rejects it; no effect on data)\n", strings.Join(dropped, ", "))
+	}
 	fmt.Fprintf(w, "Workers      %d\n", workers)
 	if overwrite {
 		fmt.Fprintf(w, "Overwrite    YES: existing tables with the same names in %q are dropped and replaced\n", dst.Database)
@@ -202,6 +207,19 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 		fmt.Fprintf(w, "Warnings     %d (run `%s plan %s %s` for details)\n", n, app.Binary, srcName, dstName)
 	}
 	fmt.Fprintln(w, "\nThe source is only read. A fresh backup of the source is still recommended.")
+}
+
+// dumpSQLMode returns the sql_mode MyDumper should use when the source's
+// carries values the destination rejects (F18), or nil to keep the source's.
+func dumpSQLMode(src, dst *database.Inventory) *string {
+	if !planner.RemovedModesApply(dst) {
+		return nil
+	}
+	cleaned, dropped := planner.StripRemovedModes(src.SQLMode)
+	if len(dropped) == 0 {
+		return nil
+	}
+	return &cleaned
 }
 
 // follow shows the runner's progress until it finishes. Ctrl-C detaches.

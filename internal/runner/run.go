@@ -134,10 +134,10 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 		}
 	}
 
-	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword)), 0o600); err != nil {
+	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, r.job.DumpSQLMode)), 0o600); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword)), 0o600); err != nil {
+	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword, nil)), 0o600); err != nil {
 		return "", err
 	}
 	if r.job.LockMode == LockNone {
@@ -193,16 +193,31 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 		return "", err
 	}
 	// MyLoader must exit 0: unlike MyDumper it has no known harmless non-zero exit.
-	if code != 0 {
-		if err := CheckToolOutput(code, logPath); err != nil {
-			return "", fmt.Errorf("%w (see restore.log)", err)
+	failure := CheckToolOutput(code, logPath)
+	if failure == nil && code != 0 {
+		failure = fmt.Errorf("myloader exited with code %d", code)
+	}
+	if failure == nil {
+		return "", nil
+	}
+	return "", explainRestoreFailure(failure, logPath)
+}
+
+// explainRestoreFailure turns MyLoader errors with a known cause into a
+// plain explanation and a fix. MyLoader often reports only the last symptom
+// (e.g. "Lost connection"), so the whole log is searched.
+func explainRestoreFailure(err error, logPath string) error {
+	known := []struct{ needle, explanation string }{
+		{"max_allowed_packet", "a row or statement is larger than the destination's max_allowed_packet (F7). Raise it on the destination (SET GLOBAL max_allowed_packet = 1073741824; and in my.cnf), then run the migration again with --overwrite"},
+		{"can't be set to the value of", "the destination rejected a sql_mode value from the source (F18)"},
+		{"definer does not exist", "an object's owner does not exist on the destination (F6); run again with --definers reown"},
+	}
+	for _, k := range known {
+		if line, _ := firstMatch(logPath, k.needle); line != "" {
+			return fmt.Errorf("%s (see restore.log): %w", k.explanation, err)
 		}
-		return "", fmt.Errorf("myloader exited with code %d (see restore.log)", code)
 	}
-	if err := CheckToolOutput(code, logPath); err != nil {
-		return "", fmt.Errorf("%w (see restore.log)", err)
-	}
-	return "", nil
+	return fmt.Errorf("%w (see restore.log)", err)
 }
 
 func (r *Runner) verify(ctx context.Context) (string, error) {
@@ -230,6 +245,7 @@ func (r *Runner) cleanup(context.Context) (string, error) {
 	if err := os.RemoveAll(filepath.Join(r.Dir, DumpDir)); err != nil {
 		return "", err
 	}
+	os.RemoveAll(filepath.Join(r.Dir, "tmp"))
 	return "staged dump deleted", nil
 }
 
@@ -241,7 +257,14 @@ func (r *Runner) tool(ctx context.Context, name string, args []string, logPath s
 	}
 	defer f.Close()
 	r.Log.Info("running", "tool", name, "args", strings.Join(args, " "))
+	// Keep the tools' temporary files (MyLoader leaves empty folders behind
+	// when it crashes) inside the run folder instead of the server's /tmp.
+	tmp := filepath.Join(r.Dir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return 0, err
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.Stdout, cmd.Stderr = f, f
 	err = cmd.Run()
 	var exit *exec.ExitError
