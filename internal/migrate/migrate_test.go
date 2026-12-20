@@ -45,25 +45,42 @@ func TestPlace(t *testing.T) {
 }
 
 func TestLockMode(t *testing.T) {
-	inv := func(privs []string, engines ...string) *database.Inventory {
+	inv := func(flavor database.Flavor, privs []string, engines ...string) *database.Inventory {
 		i := &database.Inventory{Privileges: privs}
+		i.Flavor = flavor
 		for _, e := range engines {
 			i.Tables = append(i.Tables, database.Table{Engine: e})
 		}
 		return i
 	}
+	my, maria := database.FlavorMySQL, database.FlavorMariaDB
 	cases := []struct {
-		inv  *database.Inventory
-		want string
+		inv            *database.Inventory
+		mode           string
+		skipDDL, noTrx bool
 	}{
-		{inv([]string{"SELECT", "RELOAD"}, "MyISAM"), runner.LockAuto},
-		{inv([]string{"ALL PRIVILEGES"}, "MyISAM"), runner.LockAuto},
-		{inv([]string{"SELECT"}, "InnoDB", "innodb"), runner.LockSafeNoLock},
-		{inv([]string{"SELECT"}, "InnoDB", "MyISAM"), runner.LockNone},
+		// The lab's cPanel user: no RELOAD, a MyISAM table.
+		{inv(maria, []string{"SELECT"}, "InnoDB", "MyISAM"), runner.LockNone, false, false},
+		{inv(maria, []string{"SELECT"}, "InnoDB", "innodb"), runner.LockSafeNoLock, false, false},
+		// SP-08 #22: MariaDB with RELOAD (even root) and MyISAM needs --no-trx-tables.
+		{inv(maria, []string{"ALL PRIVILEGES"}, "MyISAM"), runner.LockAuto, false, true},
+		{inv(maria, []string{"SELECT", "RELOAD"}, "InnoDB"), runner.LockAuto, false, false},
+		// The lab's MySQL user: RELOAD, no BACKUP_ADMIN, a MyISAM table.
+		{inv(my, []string{"SELECT", "RELOAD"}, "InnoDB", "MyISAM"), runner.LockAuto, true, true},
+		{inv(my, []string{"SELECT", "RELOAD"}, "InnoDB"), runner.LockAuto, true, false},
+		{inv(my, []string{"SELECT", "RELOAD", "BACKUP_ADMIN"}, "InnoDB", "MyISAM"), runner.LockAuto, false, true},
+		{inv(my, []string{"ALL PRIVILEGES"}, "InnoDB"), runner.LockAuto, false, false},
+		// Without a lock MyDumper takes no DDL lock either.
+		{inv(my, []string{"SELECT"}, "InnoDB"), runner.LockSafeNoLock, false, false},
+		{inv(my, []string{"SELECT"}, "MyISAM"), runner.LockNone, false, false},
 	}
 	for i, c := range cases {
-		if got, _ := LockMode(c.inv); got != c.want {
-			t.Errorf("case %d: got %s, want %s", i, got, c.want)
+		got := LockMode(c.inv)
+		if got.Mode != c.mode || got.SkipDDLLocks != c.skipDDL || got.NonTransactional != c.noTrx {
+			t.Errorf("case %d: got %+v, want %s skipDDL=%v noTrx=%v", i, got, c.mode, c.skipDDL, c.noTrx)
+		}
+		if got.Explanation == "" {
+			t.Errorf("case %d: no explanation", i)
 		}
 	}
 }

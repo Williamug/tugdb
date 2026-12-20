@@ -48,12 +48,14 @@ So TugDB's value is **preventing failed or silently wrong migrations**. Every fe
 | F21 | No RELOAD privilege plus MyISAM tables: no consistent snapshot is possible | Inconsistent copy with no warning | Plain statement in `plan`; recommend offline cutover | planner | ✅ plan, `migrate` summary and result; lock mode chosen per source |
 | F22 | Integer primary keys with large gaps (hashed or Snowflake-style ids) | MyDumper's `--rows` splits by key range into tens of thousands of empty chunks; a 179 MB database ran for 10+ minutes and never finished (lab) | Chunk by file size (`--chunk-filesize`), not rows | runner | ✅ |
 | F23 | The migration user can't see stored routines (no EXECUTE, SHOW_ROUTINE or SHOW CREATE ROUTINE): `information_schema` simply lists none | Routines silently left behind; a verifier comparing lists sees "none = none" | Verification says it can't check them and fails; `plan` should warn before copying | verify + planner | ✅ verify / ⏳ plan |
-| F24 | MySQL 8 source user without BACKUP_ADMIN | MyDumper's DDL lock (`LOCK INSTANCE FOR BACKUP`) is refused and the dump stops; with a MyISAM table it also needs `--no-trx-tables` | Choose MyDumper's lock options from the source's privileges and engines | runner | ⏳ next fix (lab, 20 Dec 2026) |
+| F24 | Source user with RELOAD: on MySQL 8 without BACKUP_ADMIN, or with any non-InnoDB table (MySQL or MariaDB, even as root) | MyDumper stops before dumping: `LOCK INSTANCE FOR BACKUP` refused, or "Non transactional table found" | Lock options chosen from the source's flavor, privileges and engines (`--skip-ddl-locks`, `--no-trx-tables`); the summary says what the snapshot guarantees | runner | ✅ MySQL 8.0 and MariaDB 10.6 sources tested in the lab |
+| F25 | MySQL 8 → MariaDB: MySQL writes table options MariaDB doesn't know (`ENCRYPTION='N'`) into `CREATE TABLE` | Restore fails on the first table (`Unknown option 'ENCRYPTION'`) | Leave MySQL-only table options out of the schema on the way to MariaDB | runner | ⏳ (lab, 20 Dec 2026) |
+| F26 | Dates with zero parts (`2019-00-15`) that the source accepted are restored under a dump `sql_mode` with `NO_ZERO_IN_DATE` and no strict mode | **Silently changed to `0000-00-00`**: same row count, the restore only logs "Warnings found during INSERT" | Restore data with a `sql_mode` that keeps stored values as they are; checksum verification catches it today | runner + verify | ✅ caught by verify / ⏳ fix (lab, MySQL 8.0 → 8.4, 20 Dec 2026) |
 
 New failure modes found in testing or in user reports are added here first, then built.
 
 ## Consequences
 
 - "Done" for v1 means every row in this table has a test (see `tests/failures/`, to be created in Phase 3).
-- Marketing writes itself: "TugDB catches these 24 ways a migration goes wrong." (F17–F21 were found by the lab on its first day, F22 by the first runner test, F23–F24 while testing checksums against a MySQL 8 source.)
+- Marketing writes itself: "TugDB catches these 26 ways a migration goes wrong." (F17–F21 were found by the lab on its first day, F22 by the first runner test, F23–F24 while testing checksums against a MySQL 8 source, F25–F26 by the first complete MySQL 8 source migration.)
 - Features that catch no failure on this list are out of scope until v1 ships.

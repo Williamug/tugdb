@@ -85,7 +85,7 @@ func sslMode(tls string) string {
 // MyDumperArgs builds the extraction command. Triggers, routines and events
 // are always included: MyDumper skips them by default (F19).
 func MyDumperArgs(j *Job, defaultsFile, outDir string) []string {
-	return []string{
+	args := []string{
 		"--defaults-file", defaultsFile,
 		"--database", j.Source.Database,
 		"--outputdir", outDir,
@@ -99,6 +99,15 @@ func MyDumperArgs(j *Job, defaultsFile, outDir string) []string {
 		"--sync-thread-lock-mode", j.LockMode,
 		"--verbose", "2",
 	}
+	// F24, SP-08 #22: on MySQL 8 the default DDL lock needs BACKUP_ADMIN;
+	// with a lock, non-InnoDB tables must be declared or MyDumper refuses.
+	if j.SkipDDLLocks {
+		args = append(args, "--skip-ddl-locks")
+	}
+	if j.NonTransactional {
+		args = append(args, "--no-trx-tables")
+	}
+	return args
 }
 
 // MyLoaderArgs builds the restore command.

@@ -188,3 +188,16 @@ func TestJobValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestMyDumperLockFlags(t *testing.T) {
+	j := testJob()
+	a := MyDumperArgs(j, "x", "y")
+	if slices.Contains(a, "--skip-ddl-locks") || slices.Contains(a, "--no-trx-tables") {
+		t.Fatalf("lock flags without being asked: %v", a)
+	}
+	j.SkipDDLLocks, j.NonTransactional = true, true
+	a = MyDumperArgs(j, "x", "y")
+	if !slices.Contains(a, "--skip-ddl-locks") || !slices.Contains(a, "--no-trx-tables") {
+		t.Fatalf("lock flags missing: %v", a)
+	}
+}

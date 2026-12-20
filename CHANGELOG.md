@@ -1,8 +1,39 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F24) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F26) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: checksum verification (`feat/checksum-verify`)
+## Unreleased: MySQL 8 and RELOAD sources (`fix/mysql8-source-locks`)
+
+**Before:** two kinds of source couldn't be dumped at all (F24). MyDumper stopped before copying anything:
+- a MySQL 8 user with RELOAD but not BACKUP_ADMIN: `LOCK INSTANCE FOR BACKUP` was refused;
+- any source whose user has RELOAD and that has a non-InnoDB (e.g. MyISAM) table, **MariaDB included, even as root**: "Non transactional table found on a consistent backup attempt".
+
+The lab's cPanel user has no RELOAD, so the lab never took this path until a MySQL 8 source was added to the tests.
+
+**Now:** the lock options are chosen from the source's flavor, privileges and engines:
+- `--skip-ddl-locks` for MySQL without BACKUP_ADMIN. The snapshot is still consistent; only schema changes (`ALTER TABLE`) during the copy aren't blocked.
+- `--no-trx-tables` when there are non-InnoDB tables. MyDumper then keeps the global read lock until those tables are copied.
+
+The migration summary says which applies, for example: `consistent snapshot (global read lock, held until the 1 non-InnoDB table(s) are copied: writes wait meanwhile); schema changes during the copy are not blocked (no BACKUP_ADMIN privilege)`.
+
+**Measured first** (SP-08 finding 22), MyDumper 1.0.19 against MySQL 8.0 and MariaDB 10.6 with users of each kind and each lock mode. `--sync-thread-lock-mode` and `--no-backup-locks` don't avoid the DDL lock; `--skip-ddl-locks` does. Lock-free modes (`SAFE_NO_LOCK`, `NO_LOCK`) never take it.
+
+**Verified in the lab:**
+- **MySQL 8.0 source** (`migrator`: RELOAD, no BACKUP_ADMIN, a MyISAM table) → MySQL 8.4: extract and restore now succeed.
+- **MariaDB 10.6 as root** (RELOAD and MyISAM) → MariaDB 11.4: completed, checksum verified, oracle IDENTICAL. It failed before.
+- **cPanel story** on both destinations: unchanged, IDENTICAL.
+- **Unit tests:** cover all ten combinations.
+
+**Found by this first complete MySQL 8 source migration:**
+- **F26: silent data change.** The checksum verification caught it, and the oracle agreed. MySQL 8.0 → 8.4 restored `2019-00-15` and `2019-11-00 10:00:00` as `0000-00-00`. MyDumper's dump `sql_mode` has `NO_ZERO_IN_DATE` without strict mode, so MySQL converts the value with only a warning, and MyLoader logs just "Warnings found during INSERT … (null)". A script would report success. TugDB fails the migration. The fix comes next (SP-08 finding 25).
+- **F25:** MySQL 8 → MariaDB fails on `ENCRYPTION='N'` in `CREATE TABLE` (SP-08 finding 24).
+- The routines the lab's MySQL user can't see were reported as unverifiable, as designed (F23).
+
+## Row measurement on MySQL 8 sources (PR #7)
+
+`plan`'s largest-row measurement failed against MySQL 8 sources with binary data (Error 3854). It now runs with `SET NAMES binary` (SP-08 finding 21).
+
+## Checksum verification (PR #6)
 
 **Before:** verification compared object lists and exact row counts. A row whose content changed in transit, with the count unchanged, passed (F13, F14).
 
