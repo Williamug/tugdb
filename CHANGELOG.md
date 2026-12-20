@@ -2,7 +2,37 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: try-it step 12 on one line (`docs/step12-one-line`)
+## Unreleased: FLOAT and DOUBLE in verification, and FLOAT precision (`fix/verify-float-format`)
+
+**The false alarm.** MySQL and MariaDB print the same FLOAT or DOUBLE with the same digits, but MySQL switches to e-notation for small values sooner: `3.15781e-6` on MySQL is `0.00000315781` on MariaDB. The checksum hashed that text, so a correct MySQL ↔ MariaDB copy of such values failed verification. It was found while testing resume (PR #15), where the oracle said IDENTICAL.
+
+**The fix.** Verification writes every e-notation value out in full (`0.00000315781`, `1000000000000000`), so both servers give one text. Values without an e pass through unchanged.
+
+**What comparing exactly revealed: F30, FLOAT precision.**
+- Both servers print a FLOAT rounded to 6 significant digits, and that text is all MyDumper (or `mysqldump`) carries.
+- So a migration keeps a FLOAT to 6 digits, and the bits beyond them change. In the lab, 4,788 of the 5,000 `orders.ratio` values. TugDB's checksum and the oracle compared the printed values, so both had called those copies identical.
+- MyDumper has no option to keep FLOAT precision.
+- **Now:** `plan` warns and names every FLOAT column, suggesting DOUBLE where the digits matter. Verification compares FLOAT at the 6 digits a copy keeps, and DOUBLE exactly; the oracle documents the same. Inspection reports `float_columns`.
+
+**Approaches measured and rejected:**
+- **A binary decomposition (mantissa and exponent).** Exact, but MariaDB's `LOG2` isn't exact at powers of two (`LOG2(2^29)` = `29.000000000000004`, 219 powers floored differently from MySQL). Correcting that made verification 2–3 times slower.
+- **Widening FLOAT to DOUBLE** (`CAST(f AS DOUBLE)`, `f+0E0`). MySQL prints 117 such values with a digit too few.
+- **Rewriting every value into one notation.** 2.7 s per column per 300,000 rows.
+
+**Verified in the lab** (MariaDB 10.6, 11.4, MySQL 8.0, 8.4):
+
+| Test | Result |
+|---|---|
+| 20,032 random FLOAT/DOUBLE values (1e-300 … 1e300), plus 7,124 edge values (every power of two in the DOUBLE and FLOAT ranges, with its neighbours), on all four servers | One text per value on every server; every DOUBLE reads back to its stored value |
+| `tug verify` of those tables, all four MySQL/MariaDB pairs | Before: every MySQL ↔ MariaDB pair FAILED. Now: all pass |
+| Real changes on the destination: a DOUBLE one bit up, signs flipped, set to zero, ×10, a FLOAT changed in its 5th digit | All caught |
+| A FLOAT changed beyond its 6th digit | Passes, by design (F30) |
+| MySQL 8.0 → MariaDB 11.4 migration, 582,020 rows (the original report) | Before: FAILED on `orders`. Now: passes; oracle IDENTICAL; verification 5 s instead of 8 s |
+| `make lab-e2e` into MariaDB 11.4 and MySQL 8.4 | Completed; oracle IDENTICAL |
+| `tug plan cpanel vps-mariadb` | Warns: `1 FLOAT column(s) will be copied to 6 significant digits …: orders.ratio` |
+| Integration tests against the lab's MySQL 8.0 and MariaDB 11.4 | Pass |
+
+## Try-it step 12 on one line (PR #16)
 
 Found in the guided session: typed as two commands, the lab's two-second migration finished before `lab.sh crash-runner` started, which then waited a minute and reported "did not reach its restore".
 - **Guide:** step 12 now starts the migration and the crash on one line (`tug migrate … --overwrite --detach && lab.sh crash-runner`), and its command table matches.

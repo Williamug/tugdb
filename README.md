@@ -16,7 +16,7 @@ Anyone can copy a database with `mydumper | ssh | myloader`, and most of the tim
 - triggers were recreated under different SQL rules, so the application behaves differently afterwards;
 - every row count matches but some rows' content doesn't.
 
-TugDB is built around a **catalogue of 29 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
+TugDB is built around a **catalogue of 30 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
 
 ## How it works
 
@@ -69,7 +69,7 @@ Migration mig-20261220-131743-2c94 completed.
 
 ## What it catches
 
-A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 29 with their state.
+A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 30 with their state.
 
 | Failure | What TugDB does |
 |---|---|
@@ -81,6 +81,7 @@ A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 29 with 
 | No consistent snapshot possible (no RELOAD privilege plus MyISAM tables) | Said plainly in `plan`, in the summary before starting and in the result |
 | MySQL 8 → MariaDB schema differences (`ENCRYPTION`, MySQL 8 collations) | The dump's schema is adjusted; tables in MySQL 8's default collation are converted on request (`--convert-collations`), with the differences stated |
 | Rows present but different | A checksum of every row on both servers, narrowed to key ranges so the report says where |
+| `FLOAT` values rounded to 6 digits by every logical dump | `plan` names the columns before anything is copied; verification compares them at the precision a copy keeps, and `DOUBLE` exactly |
 | A server crash or kill halfway | `tug resume` keeps every table proven identical (rows, indexes, foreign keys) and reloads only the rest, reusing the dump if the source hasn't changed |
 | The dump tool exiting "successfully" with part of the data | Row counts in the dump are checked against the source before restoring |
 

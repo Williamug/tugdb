@@ -123,6 +123,9 @@ type Inventory struct {
 	LargeObjectColumns int `json:"large_object_columns"`
 	// LargeObjects lists those columns by table (base tables only).
 	LargeObjects map[string][]string `json:"large_objects,omitempty"`
+	// FloatColumns lists FLOAT columns of base tables as "table.column": a
+	// logical copy keeps their values to 6 significant digits (F30).
+	FloatColumns []string `json:"float_columns,omitempty"`
 
 	Binlog         Binlog `json:"binlog"`
 	MaxConnections int    `json:"max_connections"`

@@ -90,6 +90,7 @@ func Assess(in Input) *Assessment {
 		checkDestinationState,
 		checkConsistency,
 		checkChunking,
+		checkFloats,
 		checkServerSettings,
 		checkCDCReadiness,
 		checkDefiners,
@@ -298,6 +299,18 @@ func checkChunking(in Input, a *Assessment) {
 		a.add(Warning, "chunking.no_key",
 			fmt.Sprintf("%d table(s) have no primary key or NOT NULL unique key and cannot be split into deterministic chunks: %s.", len(noKey), summarize(noKey, 5)),
 			"These tables are copied whole and resume from the start of the table if interrupted.")
+	}
+}
+
+// checkFloats warns that FLOAT values are copied to 6 significant digits:
+// the server prints a FLOAT rounded to 6 digits, and that text is all a
+// logical dump carries (F30; lab: 4,788 of 5,000 values changed in their
+// last bits).
+func checkFloats(in Input, a *Assessment) {
+	if n := len(in.Source.FloatColumns); n > 0 {
+		a.add(Warning, "data.float_precision",
+			fmt.Sprintf("%d FLOAT column(s) will be copied to 6 significant digits; values with more digits are rounded (0.14430007 becomes 0.1443): %s.", n, summarize(in.Source.FloatColumns, 5)),
+			"Every logical dump (MyDumper, mysqldump) does this. Verification compares FLOAT at those 6 digits. If the extra digits matter, change the columns to DOUBLE on the source before migrating.")
 	}
 }
 

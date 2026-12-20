@@ -29,6 +29,7 @@ func (c *Conn) Inspect(ctx context.Context) (*database.Inventory, error) {
 		{"keys", c.keys},
 		{"objects", c.objects},
 		{"collations", c.collations},
+		{"float columns", c.floatColumns},
 		{"privileges", c.privileges},
 		{"definers", c.definers},
 	}
@@ -215,6 +216,23 @@ func (c *Conn) collations(ctx context.Context, inv *database.Inventory) error {
 		used = append(used, inv.Collation)
 	}
 	inv.CollationsUsed = dedupe(used)
+	return nil
+}
+
+// floatColumns lists the FLOAT columns of base tables.
+func (c *Conn) floatColumns(ctx context.Context, inv *database.Inventory) error {
+	if !inv.DatabaseExists {
+		return nil
+	}
+	cols, err := c.strings(ctx, `
+		SELECT CONCAT(c.TABLE_NAME, '.', c.COLUMN_NAME) FROM information_schema.COLUMNS c
+		JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+		WHERE c.TABLE_SCHEMA = ? AND t.TABLE_TYPE = 'BASE TABLE' AND c.DATA_TYPE = 'float'
+		ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`, c.Database)
+	if err != nil {
+		return err
+	}
+	inv.FloatColumns = cols
 	return nil
 }
 
