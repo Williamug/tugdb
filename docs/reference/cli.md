@@ -106,6 +106,7 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 |---|---|---|
 | `source.missing_database` | blocker | The source database doesn't exist or isn't visible |
 | `source.privilege.select` | blocker | The source user lacks SELECT |
+| `source.routines_invisible` | blocker | The source user's privileges don't let it see stored routines at all, so the server lists none (F23). A warning when a role may grant it. |
 | `source.routines_unreadable` | blocker | The source user can't read some routine definitions |
 | `source.privilege.show_view` / `.trigger` / `.event` | warning | Views, triggers or events exist but can't be exported |
 | `compat.collation` | blocker | The destination lacks a collation the source uses |

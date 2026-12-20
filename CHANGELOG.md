@@ -2,7 +2,20 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: MySQL 8 → MariaDB (`fix/mysql-to-mariadb-schema`)
+## Unreleased: `plan` catches routines the source user can't see (`fix/plan-invisible-routines`)
+
+**Before:** a source user without EXECUTE, SHOW_ROUTINE / SHOW CREATE ROUTINE or global SELECT sees no stored routines; the server returns an empty list, not an error (F23). `plan` therefore reported nothing to copy and said feasible. The migration copied everything else, then failed verification at the very end ("can't check routines").
+
+**Now:** inspection reads the user's grants (`SHOW GRANTS`, which needs no privilege). `plan` reports a **blocker**, `source.routines_invisible`, with the grant to add, so the migration stops before anything is copied. If a role might grant the privilege, it's a warning instead, as for the other privilege checks. Verification and `plan` now share one grant reader (`internal/database/grants.go`).
+
+**Verified in the lab** with the MySQL 8.0 source's `migrator` user, changing one grant at a time:
+1. As the lab has it: the new blocker; `migrate` refuses.
+2. With EXECUTE added: the user sees the routines but can't read their code, so the existing F17 blocker takes over.
+3. With SHOW_ROUTINE added: feasible.
+
+The cPanel user is unaffected (feasible). With SHOW_ROUTINE, the full least-privilege migration **MySQL 8.0 → MariaDB 10.6** completed. It used every fix from this week (F24 locks, F25 schema, F26 values, F27 object modes), and checksums and the oracle both reported IDENTICAL. Afterwards the grant was revoked.
+
+## MySQL 8 → MariaDB (PR #10)
 
 **Before:** every MySQL 8 → MariaDB migration failed in the restore (F25). Measured by loading each schema file of a MySQL 8.0 dump on its own (SP-08 finding 28):
 - **Both MariaDB 11.4 and 10.6** refuse `ENCRYPTION='N'`, which MyDumper writes on the placeholder table it creates for each view.
