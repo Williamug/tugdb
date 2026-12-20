@@ -110,9 +110,18 @@ func envOr(k, def string) string {
 // TestLargestRow checks the measurement is never below the statement size,
 // for the bytes that need escaping (NUL, quotes, backslash, newlines, Ctrl-Z).
 func TestLargestRow(t *testing.T) {
+	for _, s := range []struct{ name, port string }{
+		{"mysql", envOr("TUGDB_IT_MYSQL_PORT", "33306")},
+		{"mariadb", envOr("TUGDB_IT_MARIADB_PORT", "33307")},
+	} {
+		t.Run(s.name, func(t *testing.T) { testLargestRow(t, s.port) })
+	}
+}
+
+func testLargestRow(t *testing.T, portStr string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	port, _ := strconv.Atoi(envOr("TUGDB_IT_MARIADB_PORT", "33307"))
+	port, _ := strconv.Atoi(portStr)
 	c := &connection.Connection{Name: "it", Host: "127.0.0.1", Port: port, Database: "it_rows", Username: "root", TLS: connection.TLSDisabled, Timeout: 10 * time.Second}
 	conn, err := Open(ctx, c, Secrets{Password: envOr("TUGDB_IT_PASSWORD", "secret")})
 	var netErr net.Error
@@ -125,7 +134,9 @@ func TestLargestRow(t *testing.T) {
 	defer conn.Close()
 	defer conn.DB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS it_rows")
 
-	nasty := strings.Repeat("\x00'\"\\\n\r\x1aabc", 1000) // 11 000 bytes, 7 000 needing escapes
+	// 13 000 bytes, 7 000 needing escapes; \xff\xfe is not valid text, which
+	// MySQL 8 refuses to convert (the Error 3854 bug).
+	nasty := strings.Repeat("\x00'\"\\\n\r\x1aabc\xff\xfe", 1000)
 	for _, q := range []string{
 		"DROP DATABASE IF EXISTS it_rows",
 		"CREATE DATABASE it_rows",
