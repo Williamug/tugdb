@@ -29,6 +29,7 @@ func (c *Conn) Inspect(ctx context.Context) (*database.Inventory, error) {
 		{"keys", c.keys},
 		{"objects", c.objects},
 		{"collations", c.collations},
+		{"float columns", c.floatColumns},
 		{"privileges", c.privileges},
 		{"definers", c.definers},
 	}
@@ -85,6 +86,12 @@ func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 	}
 	inv.SQLMode = vars["sql_mode"]
 	inv.MaxAllowedPacket, _ = strconv.ParseInt(vars["max_allowed_packet"], 10, 64)
+	var name string
+	var running int
+	if err := c.DB.QueryRowContext(ctx, "SHOW GLOBAL STATUS LIKE 'Threads_running'").Scan(&name, &running); err != nil {
+		return err
+	}
+	inv.ThreadsRunning = max(running-1, 0) // this query is running too
 	return nil
 }
 
@@ -218,6 +225,23 @@ func (c *Conn) collations(ctx context.Context, inv *database.Inventory) error {
 	return nil
 }
 
+// floatColumns lists the FLOAT columns of base tables.
+func (c *Conn) floatColumns(ctx context.Context, inv *database.Inventory) error {
+	if !inv.DatabaseExists {
+		return nil
+	}
+	cols, err := c.strings(ctx, `
+		SELECT CONCAT(c.TABLE_NAME, '.', c.COLUMN_NAME) FROM information_schema.COLUMNS c
+		JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+		WHERE c.TABLE_SCHEMA = ? AND t.TABLE_TYPE = 'BASE TABLE' AND c.DATA_TYPE = 'float'
+		ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`, c.Database)
+	if err != nil {
+		return err
+	}
+	inv.FloatColumns = cols
+	return nil
+}
+
 // privileges collects global and schema-level privileges of CURRENT_USER().
 // Privileges granted through an active role or at table level are not visible
 // here, so PrivilegesIncomplete is set when a role is active.
@@ -265,10 +289,33 @@ func (c *Conn) definers(ctx context.Context, inv *database.Inventory) error {
 		}
 		inv.HiddenRoutines = dedupe(hidden)
 
-		if err := c.DB.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM information_schema.COLUMNS
-			WHERE TABLE_SCHEMA = ? AND DATA_TYPE IN ('mediumblob','longblob','mediumtext','longtext','json')`,
-			c.Database).Scan(&inv.LargeObjectColumns); err != nil {
+		// SHOW GRANTS needs no privilege; if it fails anyway, assume visible
+		// rather than block on a guess.
+		if grants, err := c.strings(ctx, "SHOW GRANTS"); err == nil {
+			inv.RoutinesInvisible = !slices.ContainsFunc(grants, func(g string) bool { return database.GrantCoversRoutines(g, c.Database) })
+		}
+
+		rows, err := c.DB.QueryContext(ctx, `
+			SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c
+			JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+			WHERE c.TABLE_SCHEMA = ? AND t.TABLE_TYPE = 'BASE TABLE'
+			  AND c.DATA_TYPE IN ('mediumblob','longblob','mediumtext','longtext','json')
+			ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`, c.Database)
+		if err != nil {
+			return err
+		}
+		inv.LargeObjects = map[string][]string{}
+		for rows.Next() {
+			var table, column string
+			if err := rows.Scan(&table, &column); err != nil {
+				rows.Close()
+				return err
+			}
+			inv.LargeObjects[table] = append(inv.LargeObjects[table], column)
+			inv.LargeObjectColumns++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return err
 		}
 	}

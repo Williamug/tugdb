@@ -1,8 +1,13 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
@@ -13,7 +18,8 @@ import (
 )
 
 func newPlanCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var convert bool
+	cmd := &cobra.Command{
 		Use:   "plan <source> <destination>",
 		Short: "Assess whether a migration is feasible and recommend a strategy (moves no data)",
 		Long: `Inspect both connections, check compatibility, privileges and consistency
@@ -27,32 +33,14 @@ Exit code 2 means the plan has blockers.`,
 				return fmt.Errorf("source and destination are the same connection")
 			}
 
-			var src, dst *database.Inventory
-			g, gctx := errgroup.WithContext(ctx)
-			for i, name := range args {
-				g.Go(func() error {
-					_, conn, err := e.open(gctx, name)
-					if err != nil {
-						return err
-					}
-					defer conn.Close()
-					inv, err := conn.Inspect(gctx)
-					if err != nil {
-						return fmt.Errorf("%s: %w", name, err)
-					}
-					if i == 0 {
-						src = inv
-					} else {
-						dst = inv
-					}
-					return nil
-				})
-			}
-			if err := g.Wait(); err != nil {
+			src, dst, err := e.inspectPair(ctx, args[0], args[1])
+			if err != nil {
 				return err
 			}
 
-			a := planner.Assess(planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)})
+			in := e.planInput(ctx, args[0], src, dst)
+			in.ConvertCollations = convert
+			a := planner.Assess(in)
 
 			if e.json {
 				if err := printJSON(e.out, a); err != nil {
@@ -67,6 +55,68 @@ Exit code 2 means the plan has blockers.`,
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&convert, "convert-collations", false, "show the plan as if collations the destination lacks were converted to their closest equivalent (see tug migrate --convert-collations)")
+	return cmd
+}
+
+// rowMeasureTimeout bounds the largest-row measurement, which reads the
+// source's large columns once.
+const rowMeasureTimeout = 60 * time.Second
+
+// planInput builds the planner input, measuring the largest source row when
+// the destination's packet limit is in doubt (F7).
+func (e *env) planInput(ctx context.Context, srcName string, src, dst *database.Inventory) planner.Input {
+	in := planner.Input{Source: src, Destination: dst, Tools: engines.DetectLocal(ctx)}
+	if !planner.NeedsRowMeasurement(src, dst) {
+		return in
+	}
+	tables := make([]string, 0, len(src.LargeObjects))
+	for t := range src.LargeObjects {
+		tables = append(tables, t)
+	}
+	sort.Strings(tables)
+	fmt.Fprintf(e.errOut, "Measuring the largest rows in %s (the destination accepts smaller packets than the source; up to %s)…\n",
+		strings.Join(tables, ", "), rowMeasureTimeout)
+	mctx, cancel := context.WithTimeout(ctx, rowMeasureTimeout)
+	defer cancel()
+	_, conn, err := e.open(mctx, srcName)
+	if err == nil {
+		defer conn.Close()
+		in.LargestRow, err = conn.LargestRow(mctx, src.LargeObjects)
+	}
+	if err != nil {
+		in.LargestRow = nil
+		in.RowMeasureError = err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			in.RowMeasureError = "it took longer than " + rowMeasureTimeout.String()
+		}
+	}
+	return in
+}
+
+// inspectPair inspects two connections in parallel.
+func (e *env) inspectPair(ctx context.Context, srcName, dstName string) (src, dst *database.Inventory, err error) {
+	g, gctx := errgroup.WithContext(ctx)
+	for i, name := range []string{srcName, dstName} {
+		g.Go(func() error {
+			_, conn, err := e.open(gctx, name)
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			inv, err := conn.Inspect(gctx)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if i == 0 {
+				src = inv
+			} else {
+				dst = inv
+			}
+			return nil
+		})
+	}
+	return src, dst, g.Wait()
 }
 
 func renderAssessment(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment) {

@@ -5,11 +5,13 @@ package planner
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/williamug/tugdb/internal/database"
 	"github.com/williamug/tugdb/internal/engines"
+	"github.com/williamug/tugdb/internal/throttle"
 )
 
 // Severity ranks a finding.
@@ -35,7 +37,6 @@ type Strategy string
 const (
 	StrategyNone            Strategy = "none"
 	StrategyLogicalMyDumper Strategy = "logical-parallel"
-	StrategyLogicalNative   Strategy = "logical-native"
 )
 
 // Assessment is the planner's output.
@@ -66,6 +67,13 @@ type Input struct {
 	Source      *database.Inventory
 	Destination *database.Inventory
 	Tools       engines.Toolset
+	// LargestRow is the measured largest source row (see NeedsRowMeasurement),
+	// or nil when it was not measured; RowMeasureError then says why.
+	LargestRow      *database.RowSize
+	RowMeasureError string
+	// ConvertCollations: the user agreed to convert collations the destination
+	// lacks to their closest equivalent (--convert-collations, F28).
+	ConvertCollations bool
 }
 
 // Assess runs every rule and picks a strategy.
@@ -83,6 +91,8 @@ func Assess(in Input) *Assessment {
 		checkDestinationState,
 		checkConsistency,
 		checkChunking,
+		checkFloats,
+		checkLoad,
 		checkServerSettings,
 		checkCDCReadiness,
 		checkDefiners,
@@ -125,29 +135,59 @@ func checkCompatibility(in Input, a *Assessment) {
 	}
 }
 
-func checkCollations(in Input, a *Assessment) {
-	if len(in.Destination.CollationsSupported) == 0 {
-		return
+// CollationConversions splits the source collations the destination lacks
+// into those with a faithful equivalent (convert) and those without (F28).
+func CollationConversions(src, dst *database.Inventory) (convert map[string]string, unmapped []string) {
+	if len(dst.CollationsSupported) == 0 {
+		return nil, nil
 	}
 	supported := map[string]bool{}
-	for _, c := range in.Destination.CollationsSupported {
-		supported[c] = true
+	for _, c := range dst.CollationsSupported {
+		supported[strings.ToLower(c)] = true
 	}
-	var missing []string
-	for _, c := range in.Source.CollationsUsed {
-		if !supported[c] {
-			missing = append(missing, c)
+	has := func(c string) bool { return supported[strings.ToLower(c)] }
+	convert = map[string]string{}
+	for _, c := range src.CollationsUsed {
+		if has(c) {
+			continue
+		}
+		if to := database.CollationEquivalent(c, has); to != "" {
+			convert[c] = to
+		} else {
+			unmapped = append(unmapped, c)
 		}
 	}
-	if len(missing) == 0 {
+	return convert, unmapped
+}
+
+func checkCollations(in Input, a *Assessment) {
+	convert, unmapped := CollationConversions(in.Source, in.Destination)
+	if len(unmapped) > 0 {
+		hint := "Convert the affected tables to a collation the destination supports, or choose a newer destination server."
+		if slices.ContainsFunc(unmapped, func(c string) bool { return strings.Contains(c, "_0900_") }) && in.Destination.Flavor == database.FlavorMariaDB {
+			hint = "MariaDB 11.4.5+ accepts MySQL 8's *_0900_* collations. Otherwise change these on the source; TugDB has no faithful equivalent for them on this server."
+		}
+		a.add(Blocker, "compat.collation",
+			fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(unmapped, ", ")), hint)
+	}
+	if len(convert) == 0 {
 		return
 	}
-	hint := "Convert the affected tables to a collation the destination supports, or choose a newer destination server."
-	if slices.ContainsFunc(missing, func(c string) bool { return strings.Contains(c, "_0900_") }) && in.Destination.Flavor == database.FlavorMariaDB {
-		hint = "MySQL 8 *_0900_* collations are missing on this MariaDB version; MariaDB 11.4.5+ accepts them, or map to utf8mb4_unicode_ci / utf8mb4_uca1400_ai_ci."
+	var pairs []string
+	for from, to := range convert {
+		pairs = append(pairs, from+" → "+to)
+	}
+	slices.Sort(pairs)
+	const differences = "Measured on every character: Latin and Greek letters, accents, digits and trailing spaces compare and sort the same. Differences: 2 rare symbols (U+06DE, U+108D) become ignored, so values differing only by them would collide in a unique index (the restore then stops with a duplicate-key error); about 2,300 rarer characters, mostly added to Unicode after 2009, and Ukrainian І/Ї no longer equal each other or their base letter, so some searches match less; ` and ^ sort differently."
+	if in.ConvertCollations {
+		a.add(Warning, "compat.collation_converted",
+			fmt.Sprintf("Tables and columns will be converted on the destination: %s. %s", strings.Join(pairs, ", "), differences),
+			"Check queries that depend on sort order. The data itself is copied unchanged and verified.")
+		return
 	}
 	a.add(Blocker, "compat.collation",
-		fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(missing, ", ")), hint)
+		fmt.Sprintf("Destination does not support collation(s) used by the source: %s.", strings.Join(slices.Sorted(maps.Keys(convert)), ", ")),
+		fmt.Sprintf("Options: migrate into MariaDB 11.4.5+ or MySQL, which have them; change the collation on the source; or pass --convert-collations to use the closest equivalent (%s). %s", strings.Join(pairs, ", "), differences))
 }
 
 func checkSourcePrivileges(in Input, a *Assessment) {
@@ -221,8 +261,8 @@ func checkDestinationState(in Input, a *Assessment) {
 	}
 	if d.DatabaseExists && len(d.Tables) > 0 {
 		a.add(Warning, "destination.not_empty",
-			fmt.Sprintf("Destination database %q already contains %d table(s). Migration will require explicit confirmation before touching it.", d.Database, len(d.Tables)),
-			"Use an empty database, or confirm the overwrite when migrating.")
+			fmt.Sprintf("Destination database %q already contains %d table(s). `tug migrate` will not touch it without --overwrite.", d.Database, len(d.Tables)),
+			"Use an empty database, or pass --overwrite to tug migrate (tables with the same names are replaced).")
 	}
 	if !d.DatabaseExists {
 		a.add(Info, "destination.create_database", fmt.Sprintf("Destination database %q will be created.", d.Database), "")
@@ -262,6 +302,26 @@ func checkChunking(in Input, a *Assessment) {
 			fmt.Sprintf("%d table(s) have no primary key or NOT NULL unique key and cannot be split into deterministic chunks: %s.", len(noKey), summarize(noKey, 5)),
 			"These tables are copied whole and resume from the start of the table if interrupted.")
 	}
+}
+
+// checkFloats warns that FLOAT values are copied to 6 significant digits:
+// the server prints a FLOAT rounded to 6 digits, and that text is all a
+// logical dump carries (F30; lab: 4,788 of 5,000 values changed in their
+// last bits).
+func checkFloats(in Input, a *Assessment) {
+	if n := len(in.Source.FloatColumns); n > 0 {
+		a.add(Warning, "data.float_precision",
+			fmt.Sprintf("%d FLOAT column(s) will be copied to 6 significant digits; values with more digits are rounded (0.14430007 becomes 0.1443): %s.", n, summarize(in.Source.FloatColumns, 5)),
+			"Every logical dump (MyDumper, mysqldump) does this. Verification compares FLOAT at those 6 digits. If the extra digits matter, change the columns to DOUBLE on the source before migrating.")
+	}
+}
+
+// checkLoad reports the source's load and the default throttle limit (F16).
+func checkLoad(in Input, a *Assessment) {
+	n := in.Source.ThreadsRunning
+	a.add(Info, "source.load",
+		fmt.Sprintf("The source is running %d quer%s right now. By default the migration pauses its work on the source while it runs more than %d (--max-load).", n, map[bool]string{true: "y", false: "ies"}[n == 1], throttle.Limit(n)),
+		"")
 }
 
 func checkServerSettings(in Input, a *Assessment) {
@@ -320,27 +380,74 @@ func checkDefiners(in Input, a *Assessment) {
 		msg += " They would be created, but fail at runtime with \"the user specified as a definer does not exist\"."
 	}
 	a.add(Warning, "objects.definer_missing", msg,
-		"Create the account(s) on the destination, or have the objects re-owned by the restore user (TugDB will offer this when migrating).")
+		"When migrating, pass --definers reown (the restore user owns them; recommended) or create the account(s) on the destination and pass --definers keep.")
 }
 
 // checkPacketSize catches rows that may exceed the destination's max_allowed_packet (F7).
 func checkPacketSize(in Input, a *Assessment) {
-	s, d := in.Source, in.Destination
-	if s.LargeObjectColumns == 0 || d.MaxAllowedPacket == 0 || s.MaxAllowedPacket == 0 {
+	if !NeedsRowMeasurement(in.Source, in.Destination) {
 		return
 	}
-	if d.MaxAllowedPacket < s.MaxAllowedPacket {
-		a.add(Warning, "settings.max_allowed_packet",
-			fmt.Sprintf("Destination max_allowed_packet (%s) is smaller than the source's (%s), and %d large BLOB/TEXT/JSON column(s) may hold rows that will not fit.",
-				mib(d.MaxAllowedPacket), mib(s.MaxAllowedPacket), s.LargeObjectColumns),
-			fmt.Sprintf("Raise max_allowed_packet on the destination to at least %s (SET GLOBAL max_allowed_packet, and in my.cnf).", mib(s.MaxAllowedPacket)))
+	d := in.Destination
+	if r := in.LargestRow; r != nil {
+		if r.StatementBytes > d.MaxAllowedPacket {
+			a.add(Blocker, "settings.max_allowed_packet",
+				fmt.Sprintf("The largest row (in table %s) becomes a statement of about %s in the dump, but the destination accepts at most %s (max_allowed_packet). The restore would fail.",
+					r.Table, mibf(r.StatementBytes), mibf(d.MaxAllowedPacket)),
+				fmt.Sprintf("On the destination: SET GLOBAL max_allowed_packet = %d; and max_allowed_packet = %dM in my.cnf so it survives a restart. Then plan again.",
+					suggestedPacket(r.StatementBytes), suggestedPacket(r.StatementBytes)>>20))
+			return
+		}
+		a.add(Info, "settings.max_allowed_packet_ok",
+			fmt.Sprintf("The destination's max_allowed_packet (%s) is smaller than the source's, but the largest row (in table %s, about %s as a statement) fits.",
+				mibf(d.MaxAllowedPacket), r.Table, mibf(r.StatementBytes)), "")
+		return
 	}
+	why := ""
+	if in.RowMeasureError != "" {
+		why = " (Measuring the largest row failed: " + in.RowMeasureError + ".)"
+	}
+	a.add(Warning, "settings.max_allowed_packet",
+		fmt.Sprintf("Destination max_allowed_packet (%s) is smaller than the source's (%s), and %d large BLOB/TEXT/JSON column(s) may hold rows that will not fit.%s The runner checks exactly after the dump, before writing to the destination.",
+			mib(d.MaxAllowedPacket), mib(in.Source.MaxAllowedPacket), in.Source.LargeObjectColumns, why),
+		fmt.Sprintf("Raise max_allowed_packet on the destination to at least %s (SET GLOBAL max_allowed_packet, and in my.cnf).", mib(in.Source.MaxAllowedPacket)))
 }
+
+// NeedsRowMeasurement reports whether the largest source row should be
+// measured: only when the destination accepts smaller packets than the
+// source and the source has columns that can hold large values (F7).
+func NeedsRowMeasurement(src, dst *database.Inventory) bool {
+	return src.LargeObjectColumns > 0 && dst.MaxAllowedPacket > 0 && src.MaxAllowedPacket > 0 &&
+		dst.MaxAllowedPacket < src.MaxAllowedPacket
+}
+
+// suggestedPacket is a comfortable max_allowed_packet for a statement of n
+// bytes: the next power-of-two MiB, at least 64 MiB (MySQL 8's default).
+func suggestedPacket(n int64) int64 {
+	s := int64(64 << 20)
+	for s < n {
+		s *= 2
+	}
+	return s
+}
+
+func mibf(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 
 // checkHiddenRoutines: routines whose body the source user cannot read would be
 // exported as broken statements and lost (F17, found in the lab: MyDumper
 // writes "(null);" and MyLoader then crashes, leaving a half-restored schema).
 func checkHiddenRoutines(in Input, a *Assessment) {
+	if s := in.Source; s.RoutinesInvisible {
+		// F23: the server lists no routines to this user, without an error,
+		// so they would be silently left behind; verification would then fail.
+		sev := Blocker
+		if s.PrivilegesIncomplete {
+			sev = Warning // a role may grant what we can't see
+		}
+		a.add(sev, "source.routines_invisible",
+			"The source user's privileges don't let it see stored procedures and functions: the server lists none to it, without an error. Any that exist would not be copied, and verification can't check them.",
+			fmt.Sprintf("Grant EXECUTE on `%s`.* to this user (reading their code may also need SHOW CREATE ROUTINE / SHOW_ROUTINE), or connect as their owner. Then plan again.", s.Database))
+	}
 	if len(in.Source.HiddenRoutines) == 0 {
 		return
 	}
@@ -349,53 +456,76 @@ func checkHiddenRoutines(in Input, a *Assessment) {
 		"Connect as the account that owns them (their DEFINER), or grant SHOW CREATE ROUTINE (MariaDB 11.3+, MySQL 8.0.20+) or SELECT on mysql.proc (MariaDB) / SUPER.")
 }
 
-// checkRemovedSQLModes: MySQL 8.0 removed sql_mode values that MariaDB and
-// MySQL 5.7 still emit, so dumps carrying them fail on MySQL 8 (F18, found in the lab).
-func checkRemovedSQLModes(in Input, a *Assessment) {
-	d := in.Destination
-	if d.Flavor != database.FlavorMySQL || d.Version.Major < 8 {
-		return
-	}
-	var removed []string
-	for _, m := range []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS", "DB2", "MAXDB", "MSSQL", "MYSQL323", "MYSQL40", "ORACLE", "POSTGRESQL"} {
-		if slices.Contains(strings.Split(in.Source.SQLMode, ","), m) {
-			removed = append(removed, m)
+// sql_mode values MySQL 8.0 removed. The first group only affected GRANT or
+// how SHOW CREATE TABLE is displayed, so dropping them changes no data or
+// object behaviour. The second group are whole compatibility modes (on
+// MariaDB, ORACLE even changes the routine language), so dropping them could
+// silently change how objects work.
+var (
+	strippableModes   = []string{"NO_AUTO_CREATE_USER", "NO_FIELD_OPTIONS", "NO_KEY_OPTIONS", "NO_TABLE_OPTIONS"}
+	incompatibleModes = []string{"DB2", "MAXDB", "MSSQL", "MYSQL323", "MYSQL40", "ORACLE", "POSTGRESQL"}
+)
+
+// RemovedModesApply reports whether dst rejects the sql_mode values MySQL 8 removed.
+func RemovedModesApply(dst *database.Inventory) bool {
+	return dst.Flavor == database.FlavorMySQL && dst.Version.Major >= 8
+}
+
+// StripRemovedModes returns mode without the values MySQL 8 removed that are
+// safe to drop, and which values it dropped.
+func StripRemovedModes(mode string) (cleaned string, dropped []string) {
+	var keep []string
+	for _, m := range strings.Split(mode, ",") {
+		m = strings.TrimSpace(m)
+		switch {
+		case m == "":
+		case slices.Contains(strippableModes, strings.ToUpper(m)):
+			dropped = append(dropped, m)
+		default:
+			keep = append(keep, m)
 		}
 	}
-	if len(removed) == 0 {
+	return strings.Join(keep, ","), dropped
+}
+
+// checkRemovedSQLModes: MySQL 8.0 removed sql_mode values that MariaDB and
+// MySQL 5.7 still emit, so dumps carrying them crash MyLoader on MySQL 8
+// (F18, found in the lab). Harmless ones are stripped during the migration;
+// compatibility modes block.
+func checkRemovedSQLModes(in Input, a *Assessment) {
+	d := in.Destination
+	if !RemovedModesApply(d) {
 		return
 	}
-	a.add(Warning, "settings.sql_mode_removed",
-		fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. Dumps that replay the source sql_mode fail on the destination.", strings.Join(removed, ", "), d.Version),
-		"TugDB strips these modes when migrating; hand-written scripts must do the same.")
+	modes := strings.Split(strings.ToUpper(in.Source.SQLMode), ",")
+	var incompatible []string
+	for _, m := range incompatibleModes {
+		if slices.Contains(modes, m) {
+			incompatible = append(incompatible, m)
+		}
+	}
+	if len(incompatible) > 0 {
+		a.add(Blocker, "settings.sql_mode_incompatible",
+			fmt.Sprintf("The source sql_mode includes %s, a compatibility mode MySQL %s no longer has. Views, triggers and routines written for it may not work on MySQL 8, and it cannot be dropped safely.", strings.Join(incompatible, ", "), d.Version),
+			"Check the source objects work without this mode, remove it from the source's sql_mode, then plan again. Or migrate into MariaDB, which still supports it.")
+	}
+	if _, dropped := StripRemovedModes(in.Source.SQLMode); len(dropped) > 0 {
+		a.add(Info, "settings.sql_mode_removed",
+			fmt.Sprintf("The source sql_mode includes %s, which MySQL %s no longer accepts. TugDB leaves it out (the dump never carries it, and triggers and routines get their sql_mode without it); it only affected GRANT statements and how table definitions are displayed, so no data or object behaviour changes.", strings.Join(dropped, ", "), d.Version),
+			"Nothing to do. (Hand-written mydumper/mysqldump scripts crash on this.)")
+	}
 }
 
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n/(1<<20)) }
 
 func chooseStrategy(in Input, a *Assessment) {
-	t := in.Tools
-	switch {
-	case t.Has("mydumper") && t.Has("myloader"):
-		a.Strategy = StrategyLogicalMyDumper
-		a.Reasons = append(a.Reasons,
-			"MyDumper/MyLoader found: parallel logical extraction and restore.",
-			"Logical migration only needs a database connection, so it works on shared hosting and managed databases.")
-	case (t.Has("mysqldump") || t.Has("mariadb-dump")) && (t.Has("mysql") || t.Has("mariadb")):
-		a.Strategy = StrategyLogicalNative
-		a.Reasons = append(a.Reasons, "MyDumper/MyLoader not found: falling back to single-threaded native dump and restore.")
-		a.add(Warning, "strategy.fallback",
-			"Using the slower native fallback (mysqldump/mariadb-dump). Large databases will take noticeably longer.",
-			"Install mydumper for parallel migration: https://github.com/mydumper/mydumper")
-	default:
-		// Per ADR 0003 the tools run on the runner server, not on this machine,
-		// so their absence here is not a blocker. Phase 2 checks the runner.
-		a.Strategy = StrategyLogicalMyDumper
-		a.Reasons = append(a.Reasons, "Logical migration only needs a database connection, so it works on shared hosting and managed databases.")
-		a.add(Warning, "strategy.tools_not_local",
-			"MyDumper/MyLoader are not installed on this machine. They are needed on the runner server (usually the destination), which is checked once migration support lands.",
-			"On the destination server, install the official release from https://github.com/mydumper/mydumper/releases (distribution packages such as Ubuntu 24.04's apt mydumper 0.10.1 are years out of date).")
-	}
-	a.Reasons = append(a.Reasons, "Tool detection checked this machine only; Phase 2 will place execution on a server so data does not pass through your computer.")
+	// MyDumper/MyLoader run on the runner server (ADR 0003), which checks them
+	// in preflight, so what is installed on this machine does not matter.
+	a.Strategy = StrategyLogicalMyDumper
+	a.Reasons = append(a.Reasons,
+		"Parallel logical copy with MyDumper/MyLoader, run on a server so the data does not pass through your computer.",
+		"Logical migration only needs a database connection, so it works on shared hosting and managed databases.",
+		"The server needs MyDumper/MyLoader 1.0+ (official releases: https://github.com/mydumper/mydumper/releases); `tug migrate` checks before copying.")
 
 	a.Workers = suggestWorkers(in)
 	if in.Source.Binlog.Enabled {

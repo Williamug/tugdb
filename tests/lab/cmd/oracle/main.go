@@ -81,6 +81,11 @@ func main() {
 		{"procedures", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'"},
 		{"functions", "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'FUNCTION'"},
 		{"foreign keys", "SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()"},
+		// Every index as one line built by the server: table.index, U(nique)
+		// or N, then its columns in order with prefix lengths.
+		{"indexes", `SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME, ' ', IF(MIN(NON_UNIQUE) = 0, 'U', 'N'), ' ',
+			GROUP_CONCAT(CONCAT(IFNULL(COLUMN_NAME, '?'), IFNULL(CONCAT('/', SUB_PART), '')) ORDER BY SEQ_IN_INDEX SEPARATOR ','))
+			FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() GROUP BY TABLE_NAME, INDEX_NAME`},
 	}
 	for _, o := range objects {
 		la, lb := A.list(o.query), B.list(o.query)
@@ -89,8 +94,24 @@ func main() {
 			continue
 		}
 		ok = false
-		fmt.Printf("%-13s DIFFER: A=%v B=%v\n", o.kind, la, lb)
+		fmt.Printf("%-13s DIFFER: only in A=%v only in B=%v\n", o.kind, minus(la, lb), minus(lb, la))
 	}
+
+	// The sql_mode a trigger or routine was created with changes how it
+	// behaves (F27). Compared per object present on both sides, ignoring
+	// order, case and the values MySQL 8 removed without effect.
+	ma, mb := A.objectModes(), B.objectModes()
+	modesOK := true
+	for name, a := range ma {
+		if b, found := mb[name]; found && a != b {
+			modesOK = false
+			fmt.Printf("%-13s DIFFER: %s A=%q B=%q\n", "sql_mode", name, a, b)
+		}
+	}
+	if modesOK {
+		fmt.Printf("%-13s identical (%d objects)\n", "sql_mode", len(ma))
+	}
+	ok = ok && modesOK
 
 	fmt.Println()
 	if !ok {
@@ -136,6 +157,38 @@ func (s side) list(q string) []string {
 	return out
 }
 
+// objectModes maps "kind name" to its sql_mode, as a sorted set.
+func (s side) objectModes() map[string]string {
+	rows, err := s.db.Query(`
+		SELECT 'trigger', TRIGGER_NAME, SQL_MODE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+		UNION ALL SELECT LOWER(ROUTINE_TYPE), ROUTINE_NAME, SQL_MODE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()
+		UNION ALL SELECT 'event', EVENT_NAME, SQL_MODE FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer rows.Close()
+	ignore := map[string]bool{"NO_AUTO_CREATE_USER": true, "NO_FIELD_OPTIONS": true, "NO_KEY_OPTIONS": true, "NO_TABLE_OPTIONS": true}
+	out := map[string]string{}
+	for rows.Next() {
+		var kind, name, mode string
+		if err := rows.Scan(&kind, &name, &mode); err != nil {
+			log.Fatal(err)
+		}
+		set := []string{}
+		for _, m := range strings.FieldsFunc(strings.ToUpper(mode), func(r rune) bool { return r == ',' || r == ' ' }) {
+			if m == "INVALID_DATES" { // MariaDB's routine name for ALLOW_INVALID_DATES
+				m = "ALLOW_INVALID_DATES"
+			}
+			if !ignore[m] {
+				set = append(set, m)
+			}
+		}
+		slices.Sort(set)
+		out[kind+" "+name] = strings.Join(set, ",")
+	}
+	return out
+}
+
 var jsonValidRe = regexp.MustCompile("(?i)json_valid\\(`?([A-Za-z0-9_]+)`?\\)")
 
 // jsonColumns returns "table.column" for JSON columns. MySQL reports type json;
@@ -159,6 +212,11 @@ func (s side) jsonColumns() []string {
 
 // digest returns the row count and an order-independent digest of the table.
 func (s side) digest(table string, jsonCols []string) (int, string, error) {
+	// The text protocol, like a logical dump: a FLOAT arrives as the server
+	// prints it, rounded to 6 significant digits, which is the precision a
+	// logical copy keeps (F30). Reading with the binary protocol (a query
+	// parameter) gives its raw 4 bytes instead, and then every migrated FLOAT
+	// with more digits differs.
 	rows, err := s.db.Query("SELECT * FROM `" + strings.ReplaceAll(table, "`", "``") + "`")
 	if err != nil {
 		return 0, "", err
@@ -249,6 +307,17 @@ func normJSON(x any) any {
 		}
 	}
 	return x
+}
+
+// minus lists what a has and b doesn't.
+func minus(a, b []string) []string {
+	var out []string
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func union(a, b []string) []string {

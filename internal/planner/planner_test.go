@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/williamug/tugdb/internal/database"
@@ -134,17 +135,6 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
-func TestNativeFallbackIsExplicit(t *testing.T) {
-	tools := engines.Toolset{"mysqldump": {Found: true}, "mysql": {Found: true}}
-	a := Assess(Input{Source: baseSource(), Destination: baseDest(), Tools: tools})
-	if a.Strategy != StrategyLogicalNative {
-		t.Fatalf("strategy = %s", a.Strategy)
-	}
-	if hasCode(a, "strategy.fallback") == nil {
-		t.Error("falling back to a slower strategy must be reported")
-	}
-}
-
 func TestCrossFlavorWarns(t *testing.T) {
 	dst := baseDest()
 	dst.Flavor = database.FlavorMariaDB
@@ -160,8 +150,10 @@ func TestMissingLocalToolsDoNotBlock(t *testing.T) {
 	if !a.Feasible {
 		t.Fatalf("tools belong on the runner, not this machine; got %+v", a.Findings)
 	}
-	if f := hasCode(a, "strategy.tools_not_local"); f == nil || f.Severity != Warning {
-		t.Fatalf("expected warning, got %+v", f)
+	for _, code := range []string{"strategy.tools_not_local", "strategy.fallback"} {
+		if f := hasCode(a, code); f != nil {
+			t.Fatalf("local tools are irrelevant since the runner exists; got %+v", f)
+		}
 	}
 }
 
@@ -186,14 +178,39 @@ func TestDefinerMissingOnDestination(t *testing.T) {
 func TestPacketSize(t *testing.T) {
 	src, dst := baseSource(), baseDest()
 	src.LargeObjectColumns, src.MaxAllowedPacket, dst.MaxAllowedPacket = 2, 64<<20, 4<<20
-	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	if hasCode(a, "settings.max_allowed_packet") == nil {
-		t.Fatal("expected max_allowed_packet warning")
+	if !NeedsRowMeasurement(src, dst) {
+		t.Fatal("a smaller destination limit with large columns needs measuring")
+	}
+	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), RowMeasureError: "it took longer than 1m0s"})
+	if f := hasCode(a, "settings.max_allowed_packet"); f == nil || f.Severity != Warning || !strings.Contains(f.Message, "took longer") {
+		t.Fatalf("unmeasured: expected the may-not-fit warning with the reason, got %+v", f)
+	}
+
+	// Measured in the lab: a 6 MiB blob becomes an 11 MB statement.
+	big := &database.RowSize{Table: "attachments", StatementBytes: 11390157}
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), LargestRow: big})
+	f := hasCode(a, "settings.max_allowed_packet")
+	if f == nil || f.Severity != Blocker || a.Feasible || !strings.Contains(f.Message, "attachments") || !strings.Contains(f.Hint, "67108864") {
+		t.Fatalf("a row that cannot fit must block, naming the table and a value: %+v", f)
+	}
+
+	dst.MaxAllowedPacket = 16 << 20
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), LargestRow: big})
+	if hasCode(a, "settings.max_allowed_packet") != nil || hasCode(a, "settings.max_allowed_packet_ok") == nil || !a.Feasible {
+		t.Fatalf("a row that fits is information only: %+v", a.Findings)
+	}
+	dst.MaxAllowedPacket = 4 << 20
+
+	if got := suggestedPacket(11390157); got != 64<<20 {
+		t.Errorf("suggestedPacket(11 MB) = %d, want 64 MiB", got)
+	}
+	if got := suggestedPacket(100 << 20); got != 128<<20 {
+		t.Errorf("suggestedPacket(100 MiB) = %d, want 128 MiB", got)
 	}
 	dst.MaxAllowedPacket = 64 << 20
 	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	if hasCode(a, "settings.max_allowed_packet") != nil {
-		t.Error("no warning expected with equal limits")
+	if hasCode(a, "settings.max_allowed_packet") != nil || NeedsRowMeasurement(src, dst) {
+		t.Error("nothing to check with equal limits")
 	}
 }
 
@@ -206,17 +223,113 @@ func TestHiddenRoutinesBlock(t *testing.T) {
 	}
 }
 
+// F23: a user that can't see routines gets an empty list, not an error.
+func TestInvisibleRoutines(t *testing.T) {
+	src := baseSource()
+	if hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "source.routines_invisible") != nil {
+		t.Fatal("reported without cause")
+	}
+	src.RoutinesInvisible = true
+	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "source.routines_invisible"); f == nil || f.Severity != Blocker || a.Feasible || !strings.Contains(f.Hint, "EXECUTE") {
+		t.Fatalf("expected blocker with a hint, got %+v", a.Findings)
+	}
+	src.PrivilegesIncomplete = true // a role may grant it
+	a = Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "source.routines_invisible"); f == nil || f.Severity != Warning {
+		t.Fatalf("expected warning with roles, got %+v", a.Findings)
+	}
+}
+
 func TestRemovedSQLModes(t *testing.T) {
 	src := baseSource()
 	src.SQLMode = "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"
 	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
-	if hasCode(a, "settings.sql_mode_removed") == nil {
-		t.Fatal("expected warning for MySQL 8 destination")
+	f := hasCode(a, "settings.sql_mode_removed")
+	if f == nil || f.Severity != Info || !a.Feasible {
+		t.Fatalf("NO_AUTO_CREATE_USER is stripped, so it is information, not a risk: %+v", a.Findings)
 	}
 	dst := baseDest()
 	dst.Flavor = database.FlavorMariaDB
 	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
 	if hasCode(a, "settings.sql_mode_removed") != nil {
 		t.Error("MariaDB still accepts NO_AUTO_CREATE_USER")
+	}
+}
+
+func TestIncompatibleSQLModesBlock(t *testing.T) {
+	src := baseSource()
+	src.SQLMode = "ORACLE,NO_AUTO_CREATE_USER"
+	a := Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()})
+	if f := hasCode(a, "settings.sql_mode_incompatible"); f == nil || f.Severity != Blocker || !strings.Contains(f.Message, "ORACLE") {
+		t.Fatalf("ORACLE mode can't be dropped safely: %+v", a.Findings)
+	}
+}
+
+func TestStripRemovedModes(t *testing.T) {
+	for in, want := range map[string]string{
+		"NO_AUTO_VALUE_ON_ZERO,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION": "NO_AUTO_VALUE_ON_ZERO,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
+		"NO_AUTO_CREATE_USER": "",
+		"STRICT_TRANS_TABLES,NO_TABLE_OPTIONS,no_key_options": "STRICT_TRANS_TABLES",
+		"":                         "",
+		"ORACLE,STRICT_ALL_TABLES": "ORACLE,STRICT_ALL_TABLES", // blocked by the planner, never stripped
+	} {
+		if got, _ := StripRemovedModes(in); got != want {
+			t.Errorf("StripRemovedModes(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// F28: MySQL 8's default collation on an older MariaDB.
+func TestCollationConversion(t *testing.T) {
+	setup := func() (*database.Inventory, *database.Inventory) {
+		src, dst := baseSource(), baseDest()
+		src.CollationsUsed = []string{"utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci"}
+		dst.Flavor = database.FlavorMariaDB
+		dst.CollationsSupported = []string{"utf8mb4_unicode_ci", "utf8mb4_unicode_520_ci", "utf8mb4_unicode_520_nopad_ci"}
+		return src, dst
+	}
+	src, dst := setup()
+	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
+	f := hasCode(a, "compat.collation")
+	if f == nil || f.Severity != Blocker || !strings.Contains(f.Hint, "--convert-collations") || !strings.Contains(f.Hint, "utf8mb4_0900_ai_ci → utf8mb4_unicode_520_nopad_ci") {
+		t.Fatalf("expected a blocker offering the conversion, got %+v", a.Findings)
+	}
+
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), ConvertCollations: true})
+	if hasCode(a, "compat.collation") != nil || !a.Feasible {
+		t.Fatalf("conversion agreed, still blocked: %+v", a.Findings)
+	}
+	if f := hasCode(a, "compat.collation_converted"); f == nil || f.Severity != Warning || !strings.Contains(f.Message, "utf8mb4_unicode_520_nopad_ci") {
+		t.Fatalf("expected a warning naming the conversion, got %+v", a.Findings)
+	}
+
+	// No faithful equivalent: blocked even with the flag.
+	src, dst = setup()
+	src.CollationsUsed = []string{"utf8mb4_0900_as_cs"}
+	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools(), ConvertCollations: true})
+	if f := hasCode(a, "compat.collation"); f == nil || f.Severity != Blocker || strings.Contains(f.Hint, "--convert-collations") {
+		t.Fatalf("expected a plain blocker, got %+v", a.Findings)
+	}
+}
+
+func TestFloatPrecisionWarns(t *testing.T) {
+	src := baseSource()
+	if hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "data.float_precision") != nil {
+		t.Error("warned without FLOAT columns")
+	}
+	src.FloatColumns = []string{"orders.ratio"}
+	f := hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "data.float_precision")
+	if f == nil || f.Severity != Warning || !strings.Contains(f.Message, "orders.ratio") {
+		t.Fatalf("expected a warning naming orders.ratio, got %+v", f)
+	}
+}
+
+func TestLoadReportsTheDefaultLimit(t *testing.T) {
+	src := baseSource()
+	src.ThreadsRunning = 40
+	f := hasCode(Assess(Input{Source: src, Destination: baseDest(), Tools: mydumperTools()}), "source.load")
+	if f == nil || f.Severity != Info || !strings.Contains(f.Message, "running 40 queries") || !strings.Contains(f.Message, "more than 48") {
+		t.Fatalf("expected the load and a limit of 48, got %+v", f)
 	}
 }

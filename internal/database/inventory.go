@@ -109,6 +109,10 @@ type Inventory struct {
 	// cannot read (information_schema returns NULL). Dump tools export them as
 	// broken statements, e.g. MyDumper writes "(null);".
 	HiddenRoutines []string `json:"hidden_routines,omitempty"`
+	// RoutinesInvisible is true when the connecting user's grants don't let
+	// it see stored routines at all: information_schema then lists none, with
+	// no error, and Procedures/Functions count only what it happens to own (F23).
+	RoutinesInvisible bool `json:"routines_invisible,omitempty"`
 	// Accounts lists every "user@host" on the server, or is nil when the
 	// connecting user cannot read mysql.user.
 	Accounts []string `json:"-"`
@@ -117,6 +121,15 @@ type Inventory struct {
 	MaxAllowedPacket int64 `json:"max_allowed_packet"`
 	// LargeObjectColumns counts MEDIUM/LONG BLOB and TEXT columns, which can hold rows above a small packet limit.
 	LargeObjectColumns int `json:"large_object_columns"`
+	// LargeObjects lists those columns by table (base tables only).
+	LargeObjects map[string][]string `json:"large_objects,omitempty"`
+	// FloatColumns lists FLOAT columns of base tables as "table.column": a
+	// logical copy keeps their values to 6 significant digits (F30).
+	FloatColumns []string `json:"float_columns,omitempty"`
+
+	// ThreadsRunning is how many queries the server was running when
+	// inspected, not counting the inspection's own: its load (F16).
+	ThreadsRunning int `json:"threads_running"`
 
 	Binlog         Binlog `json:"binlog"`
 	MaxConnections int    `json:"max_connections"`
@@ -142,6 +155,15 @@ func (i *Inventory) HasPrivilege(p string) bool {
 		}
 	}
 	return false
+}
+
+// RowSize is the measured size of the largest row as a dump statement.
+type RowSize struct {
+	Table string `json:"table"`
+	// StatementBytes estimates the INSERT statement the dump tool writes for
+	// the largest row: its large columns quoted and escaped the way
+	// mysql_real_escape_string does, plus room for the other columns.
+	StatementBytes int64 `json:"statement_bytes"`
 }
 
 // Inspector reads an Inventory from a live server.

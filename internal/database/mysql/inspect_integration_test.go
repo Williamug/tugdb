@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,4 +105,58 @@ func envOr(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// TestLargestRow checks the measurement is never below the statement size,
+// for the bytes that need escaping (NUL, quotes, backslash, newlines, Ctrl-Z).
+func TestLargestRow(t *testing.T) {
+	for _, s := range []struct{ name, port string }{
+		{"mysql", envOr("TUGDB_IT_MYSQL_PORT", "33306")},
+		{"mariadb", envOr("TUGDB_IT_MARIADB_PORT", "33307")},
+	} {
+		t.Run(s.name, func(t *testing.T) { testLargestRow(t, s.port) })
+	}
+}
+
+func testLargestRow(t *testing.T, portStr string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	port, _ := strconv.Atoi(portStr)
+	c := &connection.Connection{Name: "it", Host: "127.0.0.1", Port: port, Database: "it_rows", Username: "root", TLS: connection.TLSDisabled, Timeout: 10 * time.Second}
+	conn, err := Open(ctx, c, Secrets{Password: envOr("TUGDB_IT_PASSWORD", "secret")})
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		t.Skipf("server not reachable: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	defer conn.DB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS it_rows")
+
+	// 13 000 bytes, 7 000 needing escapes; \xff\xfe is not valid text, which
+	// MySQL 8 refuses to convert (the Error 3854 bug).
+	nasty := strings.Repeat("\x00'\"\\\n\r\x1aabc\xff\xfe", 1000)
+	for _, q := range []string{
+		"DROP DATABASE IF EXISTS it_rows",
+		"CREATE DATABASE it_rows",
+		"CREATE TABLE it_rows.files (id INT PRIMARY KEY, data LONGBLOB, note MEDIUMTEXT)",
+		"CREATE TABLE it_rows.empty (id INT PRIMARY KEY, data LONGBLOB)",
+	} {
+		if _, err := conn.DB.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if _, err := conn.DB.ExecContext(ctx, "INSERT INTO it_rows.files VALUES (1, ?, NULL), (2, 'small', 'x')", []byte(nasty)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := conn.LargestRow(ctx, map[string][]string{"files": {"data", "note"}, "empty": {"data"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// mysql_real_escape_string: every one of the 7 special bytes doubles.
+	escaped := int64(len(nasty) + 7000 + 2)
+	if r.Table != "files" || r.StatementBytes < escaped || r.StatementBytes > escaped+statementSlack+64 {
+		t.Errorf("LargestRow = %+v, want table files and about %d + slack", r, escaped)
+	}
 }

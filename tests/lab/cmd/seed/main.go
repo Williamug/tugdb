@@ -30,7 +30,7 @@ var names = []string{
 func main() {
 	dsn := flag.String("dsn", "", "root DSN, e.g. root:pass@tcp(127.0.0.1:13306)/")
 	schema := flag.String("schema", "acct_shop", "schema to (re)create")
-	scale := flag.Int("scale", 1, "row multiplier (1 = about 10 MB)")
+	scale := flag.Int("scale", 1, "row multiplier (size ≈ 19 MB + 1.6 MB × scale)")
 	definer := flag.String("definer", "", "DEFINER for triggers, views and procedures, e.g. 'acct_olddev'@'localhost'")
 	bigBlobs := flag.Int("big-blobs", 3, "number of 6 MB blobs (larger than a 4 MB max_allowed_packet)")
 	flag.Parse()
@@ -271,6 +271,11 @@ func (s *seeder) fill(scale, bigBlobs int) {
  (4,'2024-02-29','2024-03-31 02:30:00','2024-03-31 01:30:00','12:34:56',2024),
  (5,NULL,NULL,NULL,NULL,NULL),
  (6,'2019-00-15','2019-11-00 10:00:00',NULL,'-00:00:01',1999)`)
+	// Invalid dates a server stores under ALLOW_INVALID_DATES (F26): a restore
+	// under another sql_mode silently turns them into 0000-00-00.
+	s.exec(`SET SESSION sql_mode = 'ALLOW_INVALID_DATES';
+INSERT INTO dates_edge VALUES (7,'2024-02-30','2023-02-29 12:00:00',NULL,NULL,NULL);
+SET SESSION sql_mode = ''`)
 
 	s.exec(`INSERT INTO numbers_edge VALUES
  (1,b'00000000',0,-128,-999999.9999,-0.0),
