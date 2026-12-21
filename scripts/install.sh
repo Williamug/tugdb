@@ -49,8 +49,13 @@ if [ -n "${TUGDB_DOWNLOAD_URL:-}" ]; then
 else
   if [ "$version" = latest ]; then
     # GitHub redirects /releases/latest to /releases/tag/<version>.
-    version="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")" || fail "cannot find the latest release"
-    version="${version##*/}"
+    # With no final release (only pre-releases, which "latest" skips), it
+    # redirects to /releases instead.
+    latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")" || fail "cannot reach $releases (network?)"
+    case "$latest" in
+      */releases/tag/*) version="${latest##*/}" ;;
+      *) fail "there is no final TugDB release yet, only release candidates. Pick one from $releases and install it with TUGDB_VERSION, e.g.: curl -fsSL https://raw.githubusercontent.com/Williamug/tugdb/main/scripts/install.sh | TUGDB_VERSION=v1.0.0-rc.1 sh" ;;
+    esac
   fi
   url="$releases/download/$version"
 fi
