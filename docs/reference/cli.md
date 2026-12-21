@@ -27,7 +27,7 @@ tug [global flags] <command> [arguments] [flags]
 
 ## `tug version`
 
-Prints the version. With `--json`: `{"name": "TugDB", "version": "…"}`.
+Prints the version and the commit it was built from, e.g. `TugDB v1.0.0 (commit 1a2b3c4)`. With `--json`: `{"name": "TugDB", "version": "…", "commit": "…"}`. The runner on a server must print exactly the same line as the `tug` that deploys it.
 
 ---
 

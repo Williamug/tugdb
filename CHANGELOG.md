@@ -2,7 +2,38 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: throttling (`feat/throttle`)
+## Unreleased: release packaging (`release/v1`)
+
+Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
+
+- **`make release VERSION=vX.Y.Z`** (`scripts/release.sh`) builds packages for macOS and Linux (amd64, arm64), plus `SHA256SUMS` and a Homebrew formula.
+  - Each package holds `tug` and the Linux runner(s) `migrate` copies to servers.
+  - All binaries carry the same version and commit. The archives are plain: no macOS metadata, owned by root.
+  - It refuses uncommitted changes and malformed versions, and publishes nothing.
+- **`scripts/install.sh`** downloads the package for the computer, checks it against `SHA256SUMS`, installs each version in its own folder under `~/.local/share/tugdb`, and links `~/.local/bin/tug`. It needs no sudo.
+- **`tug version`** prints the commit too: `TugDB v1.0.0 (commit 1a2b3c4)`.
+- **The runner must be the same build as `tug`.** After uploading, `migrate` and `resume` compare the server's `tug version` line with their own and refuse a mismatch. A `tug-linux-*` file left from another version would otherwise run an older migration engine unnoticed.
+- **`tug` follows symlinks to find its runners,** so a `tug` linked into the PATH by the install script or Homebrew works.
+- **Docs:**
+  - install section (script, by hand, from source);
+  - [Releasing](docs/guides/releasing.md), the v1.0.0 release notes;
+  - reference and troubleshooting updates (runner mismatch, unsigned macOS binaries, checksum failure);
+  - the docs index status.
+- **Windows** isn't packaged: the CLI builds but has never been tested there; WSL runs the Linux package.
+
+**Verified:**
+
+| Test | Result |
+|---|---|
+| Test release `v0.0.0-test` | Four packages with the right files; archives clean and root-owned |
+| Install script on macOS (Apple silicon) | Installed; `tug` linked into the bin folder |
+| Install script on the lab VPS (Linux, ARM64) | Installed |
+| A package with one byte changed | Refused; nothing installed |
+| Lab migration with the installed `tug`, called through its symlink | Found its runner; the ARM64 VPS printed the same version line; completed and verified |
+| The runner swapped for another build's | Refused before anything started |
+| Homebrew formula | Valid Ruby. Installing through Homebrew needs a tap, so it is tested when one exists |
+
+## Throttling (PR #18)
 
 **Before:** a migration read the source as fast as it could, however busy the production site was (F16).
 

@@ -159,9 +159,9 @@ func newVersionCmd(e *env) *cobra.Command {
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if e.json {
-				return printJSON(e.out, map[string]string{"name": app.Product, "version": app.Version})
+				return printJSON(e.out, map[string]string{"name": app.Product, "version": app.Version, "commit": app.Commit})
 			}
-			fmt.Fprintf(e.out, "%s %s\n", app.Product, app.Version)
+			fmt.Fprintln(e.out, app.VersionLine())
 			return nil
 		},
 	}

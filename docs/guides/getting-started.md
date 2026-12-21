@@ -4,16 +4,29 @@ This guide takes you from nothing to a verified migration between two real datab
 
 ## 1. Install
 
-Requirements: Go 1.27+, macOS or Linux.
+TugDB runs on macOS and Linux (Apple silicon, Intel/AMD, ARM). On Windows, use the Linux version under WSL.
+
+**Install script** (no sudo; installs into `~/.local`):
 
 ```bash
-git clone git@github.com:Williamug/tugdb.git
+curl -fsSL https://raw.githubusercontent.com/Williamug/tugdb/main/scripts/install.sh | sh
+tug version
+```
+
+It downloads the package for your computer from the GitHub release, checks it against the release's `SHA256SUMS`, and refuses to install on a mismatch. Each version goes into its own folder under `~/.local/share/tugdb`, and `~/.local/bin/tug` links to the current one. Pick a version with `TUGDB_VERSION=v1.0.0`, other folders with `TUGDB_INSTALL_DIR` and `TUGDB_BIN_DIR`.
+
+**By hand:** download `tugdb_<version>_<os>_<arch>.tar.gz` and `SHA256SUMS` from the [releases](https://github.com/Williamug/tugdb/releases), check with `shasum -a 256 -c SHA256SUMS --ignore-missing`, unpack, and put the folder anywhere. Keep its files together: the package holds `tug` and the Linux runner(s) `tug-linux-amd64` / `tug-linux-arm64` that `migrate` copies to your server. A symlink to `tug` from your `PATH` is fine.
+
+**From source** (Go 1.27+):
+
+```bash
+git clone https://github.com/Williamug/tugdb.git
 cd tugdb
 make build          # bin/tug, plus bin/tug-linux-amd64 and -arm64 for the runner
 ./bin/tug version
 ```
 
-Put `bin/tug` somewhere on your `PATH` if you like, e.g. `cp bin/tug* /usr/local/bin/`. Keep the `tug-linux-*` files next to `tug`: `migrate` uploads the one matching your server.
+`tug` and the runner it copies to the server must be the same build: `migrate` checks that the server's runner prints the same `tug version` line, and refuses otherwise.
 
 ## 2. Register the two databases
 

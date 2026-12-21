@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/williamug/tugdb/internal/app"
 	"github.com/williamug/tugdb/internal/remote"
 	"github.com/williamug/tugdb/internal/runner"
 )
@@ -59,18 +60,30 @@ func (s *Server) Arch(ctx context.Context) (goos, goarch string, err error) {
 }
 
 // LocalRunnerBinary finds a tug binary built for the server: this executable if
-// it matches, else tug-<os>-<arch> next to it (built by `make build`).
+// it matches, else tug-<os>-<arch> next to it. Release packages ship both
+// Linux runners next to tug; `make build` builds them. Symlinks are followed,
+// so a tug linked into the PATH (an install script, Homebrew) finds the
+// runners where it is really installed.
 func LocalRunnerBinary(goos, goarch string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == goos && runtime.GOARCH == goarch {
+	return runnerNear(self, runtime.GOOS+"/"+runtime.GOARCH, goos, goarch)
+}
+
+// runnerNear finds the runner for goos/goarch next to the tug at self, whose
+// own platform is here.
+func runnerNear(self, here, goos, goarch string) (string, error) {
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
+	}
+	if here == goos+"/"+goarch {
 		return self, nil
 	}
 	p := filepath.Join(filepath.Dir(self), fmt.Sprintf("tug-%s-%s", goos, goarch))
 	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no runner binary for %s/%s: expected %s (run `make build`)", goos, goarch, p)
+		return "", fmt.Errorf("no runner binary for %s/%s servers: expected %s, which every TugDB package installs next to tug. Reinstall TugDB, or run `make build` in a source checkout", goos, goarch, p)
 	}
 	return p, nil
 }
@@ -88,7 +101,7 @@ func (s *Server) Deploy(ctx context.Context, localPath string) (string, error) {
 	remotePath := "$HOME/.tugdb/bin/tug-" + hash[:16]
 
 	if _, err := s.Host.Run(ctx, "test -x "+remote.Quote(remotePath), nil); err == nil {
-		return remotePath, nil
+		return remotePath, s.checkVersion(ctx, remotePath)
 	}
 	if _, err := s.Host.Run(ctx, `mkdir -p "$HOME/.tugdb/bin" "$HOME/.tugdb/runs" && chmod 700 "$HOME/.tugdb" "$HOME/.tugdb/bin" "$HOME/.tugdb/runs"`, nil); err != nil {
 		return "", err
@@ -104,7 +117,21 @@ func (s *Server) Deploy(ctx context.Context, localPath string) (string, error) {
 		s.Host.Run(ctx, "rm -f "+remote.Quote(remotePath), nil)
 		return "", errors.New("uploaded runner binary is corrupt (checksum mismatch)")
 	}
-	return remotePath, nil
+	return remotePath, s.checkVersion(ctx, remotePath)
+}
+
+// checkVersion makes sure the runner is the same build as this tug: a
+// tug-linux-* file left from another version would otherwise run an older
+// migration engine without anyone noticing.
+func (s *Server) checkVersion(ctx context.Context, remotePath string) error {
+	out, err := s.Host.Run(ctx, remote.Quote(remotePath)+" version", nil)
+	if err != nil {
+		return fmt.Errorf("run the runner on the server: %w", err)
+	}
+	if got := strings.TrimSpace(out); got != app.VersionLine() {
+		return fmt.Errorf("the runner binary next to tug is %q, but this tug is %q. Reinstall TugDB so that both come from the same package", got, app.VersionLine())
+	}
+	return nil
 }
 
 // Start writes the job and secrets to the run folder and starts the runner

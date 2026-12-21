@@ -1,14 +1,18 @@
 BINARY  := tug
 PKG     := github.com/williamug/tugdb
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X $(PKG)/internal/app.Version=$(VERSION)
+COMMIT  := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
+LDFLAGS := -s -w -X $(PKG)/internal/app.Version=$(VERSION) -X $(PKG)/internal/app.Commit=$(COMMIT)
 
-.PHONY: build test test-integration vet fmt dev-db dev-db-down clean
+.PHONY: build release test test-integration vet fmt dev-db dev-db-down clean
 
 build:           ## bin/tug for this computer, plus Linux runner binaries for servers
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/$(BINARY)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-linux-amd64 ./cmd/$(BINARY)
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-linux-arm64 ./cmd/$(BINARY)
+
+release:         ## Release packages, checksums and Homebrew formula into dist/VERSION (VERSION=v1.0.0)
+	scripts/release.sh $(VERSION)
 
 test:
 	go test ./...
@@ -30,7 +34,7 @@ dev-db-down:
 	docker compose down -v
 
 clean:
-	rm -rf bin
+	rm -rf bin dist
 
 # ---- Test lab (tests/lab/README.md) ----
 LAB := tests/lab/scripts/lab.sh
