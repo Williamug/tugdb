@@ -2,6 +2,12 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F30) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
+## Unreleased
+
+### Install script: clear message when there is no final release (`fix/install-no-final-release`)
+
+Without `TUGDB_VERSION`, the script installs the latest final release. While only release candidates exist, GitHub's "latest" link leads to the releases page, and the script stopped with "not a version: releases" (found testing v1.0.0-rc.1 from GitHub). It now says there is no final release yet, and shows how to install a release candidate with `TUGDB_VERSION`. A failed lookup now says that GitHub couldn't be reached.
+
 ## v1.0.0-rc.1 (2026-12-21)
 
 The first release candidate: everything in v1 (phases 0–3), packaged for macOS and Linux. [Release notes](docs/releases/v1.0.0-rc.1.md).
