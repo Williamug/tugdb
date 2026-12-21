@@ -2,7 +2,11 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: release packaging (`release/v1`)
+## Unreleased: license (`chore/license`)
+
+TugDB is licensed under the Apache License 2.0: `LICENSE` holds the official text, unchanged, and `NOTICE` the copyright (William Asaba). Both are in every release package, and the Homebrew formula declares `Apache-2.0`. README and CONTRIBUTING say so; contributions come under the same license.
+
+## Release packaging (PR #19)
 
 Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
 

@@ -174,3 +174,7 @@ make lab-e2e            # full migration in the lab, checked by the independent 
 ```
 
 Work happens on branches from `develop`, merged by pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Copyright 2026 William Asaba. Licensed under the [Apache License, Version 2.0](LICENSE): free to use, change and redistribute, also commercially, keeping the copyright and [NOTICE](NOTICE).

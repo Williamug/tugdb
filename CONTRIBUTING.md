@@ -77,3 +77,7 @@ internal/state/sqlite/    state database and schema migrations
 tests/lab/                Docker test lab, seed generator, oracle, demo
 docs/                     guides, reference, decisions, spikes
 ```
+
+## License
+
+TugDB is licensed under the [Apache License, Version 2.0](LICENSE). Contributions are accepted under the same license (section 5 of the license).

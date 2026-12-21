@@ -13,7 +13,7 @@ How a version gets from `develop` to a GitHub release people can install. Buildi
 | `SHA256SUMS` | Checksums of the packages; the install script refuses a package that doesn't match |
 | `tugdb.rb` | Homebrew formula with the release's URLs and checksums, for a tap |
 
-Every package also has `README.md` and `CHANGELOG.md`.
+Every package also has `README.md`, `CHANGELOG.md`, `LICENSE` (Apache 2.0) and `NOTICE`.
 
 All binaries of a release are built with the same version and commit (`tug version` → `TugDB v1.0.0 (commit 1a2b3c4)`), statically (`CGO_ENABLED=0`) and with `-trimpath`. `tug` refuses a runner that prints a different line, so packages must never mix builds.
 
