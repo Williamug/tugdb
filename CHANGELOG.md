@@ -1,12 +1,18 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F28) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F30) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased: license (`chore/license`)
+## v1.0.0-rc.1 (2026-12-21)
+
+The first release candidate: everything in v1 (phases 0–3), packaged for macOS and Linux. [Release notes](docs/releases/v1.0.0-rc.1.md).
+
+The entries below are in this release, newest first.
+
+### License (PR #20)
 
 TugDB is licensed under the Apache License 2.0: `LICENSE` holds the official text, unchanged, and `NOTICE` the copyright (William Asaba). Both are in every release package, and the Homebrew formula declares `Apache-2.0`. README and CONTRIBUTING say so; contributions come under the same license.
 
-## Release packaging (PR #19)
+### Release packaging (PR #19)
 
 Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
 
@@ -37,7 +43,7 @@ Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
 | The runner swapped for another build's | Refused before anything started |
 | Homebrew formula | Valid Ruby. Installing through Homebrew needs a tap, so it is tested when one exists |
 
-## Throttling (PR #18)
+### Throttling (PR #18)
 
 **Before:** a migration read the source as fast as it could, however busy the production site was (F16).
 
@@ -66,7 +72,7 @@ Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
 | 8 workers, `--max-load 2`, no outside load | Never paused: the migration's own queries aren't counted |
 | `make lab-e2e` into MariaDB 11.4 and MySQL 8.4 (default limit, no load) | No pauses; completed; oracle IDENTICAL |
 
-## FLOAT and DOUBLE in verification, and FLOAT precision (PR #17)
+### FLOAT and DOUBLE in verification, and FLOAT precision (PR #17)
 
 **The false alarm.** MySQL and MariaDB print the same FLOAT or DOUBLE with the same digits, but MySQL switches to e-notation for small values sooner: `3.15781e-6` on MySQL is `0.00000315781` on MariaDB. The checksum hashed that text, so a correct MySQL ↔ MariaDB copy of such values failed verification. It was found while testing resume (PR #15), where the oracle said IDENTICAL.
 
@@ -96,7 +102,7 @@ Preparing v1.0.0: how `tug` gets onto people's computers, with its runners.
 | `tug plan cpanel vps-mariadb` | Warns: `1 FLOAT column(s) will be copied to 6 significant digits …: orders.ratio` |
 | Integration tests against the lab's MySQL 8.0 and MariaDB 11.4 | Pass |
 
-## Try-it step 12 on one line (PR #16)
+### Try-it step 12 on one line (PR #16)
 
 Found in the guided session: typed as two commands, the lab's two-second migration finished before `lab.sh crash-runner` started, which then waited a minute and reported "did not reach its restore".
 - **Guide:** step 12 now starts the migration and the crash on one line (`tug migrate … --overwrite --detach && lab.sh crash-runner`), and its command table matches.
@@ -104,7 +110,7 @@ Found in the guided session: typed as two commands, the lab's two-second migrati
 
 **Verified:** against a finished migration, it answered in 0.1 s with the advice. The one-line form crashed a running migration, and `tug resume` completed it (`orders` reloaded); oracle IDENTICAL. Lab reset.
 
-## Resume (PR #15)
+### Resume (PR #15)
 
 **Before:** a migration that failed or was interrupted (server reboot, out-of-memory kill, network loss) could only be started again from zero, with `--overwrite` (F12).
 
@@ -135,7 +141,7 @@ Found in the guided session: typed as two commands, the lab's two-second migrati
 
 In the MySQL 8.0 → MariaDB run, TugDB's verification flagged one `float` printed differently by the two servers, while the oracle said IDENTICAL. That false alarm in the checksum predates this change and is fixed in its own change.
 
-## Hands-on step 11, and restoring as an ordinary user (PR #14)
+### Hands-on step 11, and restoring as an ordinary user (PR #14)
 
 **Try-it step 11: converting MySQL 8's collation.** A new lab helper, `lab.sh mysql8-app`, sets up:
 - an app database on MySQL 8.0 in `utf8mb4_0900_ai_ci`, with `'a'` and `'a '` in one unique key, accents, an emoji, a `0900_bin` column, a view and a trigger;
@@ -154,7 +160,7 @@ The step walks through the blocker, the preview with `--convert-collations`, the
 - MySQL 8.0 → MariaDB 11.4 with the schema adjusted but nothing converted: completed, IDENTICAL.
 - `make lab-e2e` into MariaDB 11.4 and MySQL 8.4 (binary log on): IDENTICAL.
 
-## Converting MySQL 8 collations for older MariaDB (PR #12)
+### Converting MySQL 8 collations for older MariaDB (PR #12)
 
 **Before:** a MySQL 8 database in `utf8mb4_0900_ai_ci` (MySQL 8's default) could not go into MariaDB before 11.4.5, which lacks that collation. `plan` blocked, with only "convert the tables yourself" as advice (F28).
 
@@ -181,7 +187,7 @@ The step walks through the blocker, the preview with `--convert-collations`, the
 - Into MariaDB 11.4.14, which has the 0900 collations: the flag changes nothing.
 - The standard end-to-end runs into MariaDB 11.4 and MySQL 8.4: IDENTICAL.
 
-## `plan` catches routines the source user can't see (PR #11)
+### `plan` catches routines the source user can't see (PR #11)
 
 **Before:** a source user without EXECUTE, SHOW_ROUTINE / SHOW CREATE ROUTINE or global SELECT sees no stored routines; the server returns an empty list, not an error (F23). `plan` therefore reported nothing to copy and said feasible. The migration copied everything else, then failed verification at the very end ("can't check routines").
 
@@ -194,7 +200,7 @@ The step walks through the blocker, the preview with `--convert-collations`, the
 
 The cPanel user is unaffected (feasible). With SHOW_ROUTINE, the full least-privilege migration **MySQL 8.0 → MariaDB 10.6** completed. It used every fix from this week (F24 locks, F25 schema, F26 values, F27 object modes), and checksums and the oracle both reported IDENTICAL. Afterwards the grant was revoked.
 
-## MySQL 8 → MariaDB (PR #10)
+### MySQL 8 → MariaDB (PR #10)
 
 **Before:** every MySQL 8 → MariaDB migration failed in the restore (F25). Measured by loading each schema file of a MySQL 8.0 dump on its own (SP-08 finding 28):
 - **Both MariaDB 11.4 and 10.6** refuse `ENCRYPTION='N'`, which MyDumper writes on the placeholder table it creates for each view.
@@ -214,7 +220,7 @@ The cPanel user is unaffected (feasible). With SHOW_ROUTINE, the full least-priv
 
 **Found** (new F28): real MySQL 8 databases usually store tables in `utf8mb4_0900_ai_ci`, which MariaDB before 11.4.5 lacks. `plan` blocks this already (`compat.collation`). Converting would change sort order and which values a unique index treats as equal, so it waits for a decision.
 
-## Values and objects kept exactly (PR #9)
+### Values and objects kept exactly (PR #9)
 
 **Before:** two kinds of silent change got past a "successful" restore.
 - **F26, data:** MyDumper writes its session `sql_mode` into the dump, and MyLoader restores under it. With `NO_ZERO_IN_DATE` and no strict mode, `2019-00-15` became `0000-00-00`. Under any mode without `ALLOW_INVALID_DATES`, `2024-02-30` did too. Lab: MySQL 8.0 → 8.4 lost 4 of 6 dates in a test table; MariaDB 10.6 → 11.4 lost the invalid date. MyLoader logged only `Warnings found during INSERT … (null)`.
@@ -243,7 +249,7 @@ The cPanel user is unaffected (feasible). With SHOW_ROUTINE, the full least-priv
 - **Copies made by the previous version:** both verifiers flag their object modes.
 - **Unit tests:** for the data mode, mode normalization and the alias.
 
-## MySQL 8 and RELOAD sources (PR #8)
+### MySQL 8 and RELOAD sources (PR #8)
 
 **Before:** two kinds of source couldn't be dumped at all (F24). MyDumper stopped before copying anything:
 - a MySQL 8 user with RELOAD but not BACKUP_ADMIN: `LOCK INSTANCE FOR BACKUP` was refused;
@@ -270,11 +276,11 @@ The migration summary says which applies, for example: `consistent snapshot (glo
 - **F25:** MySQL 8 → MariaDB fails on `ENCRYPTION='N'` in `CREATE TABLE` (SP-08 finding 24).
 - The routines the lab's MySQL user can't see were reported as unverifiable, as designed (F23).
 
-## Row measurement on MySQL 8 sources (PR #7)
+### Row measurement on MySQL 8 sources (PR #7)
 
 `plan`'s largest-row measurement failed against MySQL 8 sources with binary data (Error 3854). It now runs with `SET NAMES binary` (SP-08 finding 21).
 
-## Checksum verification (PR #6)
+### Checksum verification (PR #6)
 
 **Before:** verification compared object lists and exact row counts. A row whose content changed in transit, with the count unchanged, passed (F13, F14).
 
@@ -301,7 +307,7 @@ The migration summary says which applies, for example: `consistent snapshot (glo
 - A source row changed after the dump, during a lock-free migration: the runner failed verification with `content differs in id 1–16` and the no-locks explanation.
 - `--verify quick`, `--verify bogus` (refused before deploying), `tug verify --table`, `--level quick`, an unknown table. Unit tests for grant parsing, rendering, ordering and messages.
 
-## Exact row-size check (PR #5)
+### Exact row-size check (PR #5)
 
 **Before:** `plan` judged `max_allowed_packet` from server settings alone: "may hold rows that will not fit". The migration then failed halfway through the restore, leaving a partial copy.
 
@@ -315,7 +321,7 @@ The migration summary says which applies, for example: `consistent snapshot (glo
 
 **Verified:** 4 MB limit → `plan` blocks (10.9 MiB vs 4.0 MiB) and `migrate` refuses. Runner run directly against the 4 MB server → refused after the dump, destination untouched (0 tables). 12 MB limit → measured, "fits", completed, oracle IDENTICAL. After `fix-packet` → no measurement needed, completed, IDENTICAL. MariaDB route unchanged, IDENTICAL. An integration test checks the estimate is never below the real escaped size, for data full of bytes that need escaping.
 
-## MariaDB → MySQL 8 (PR #4)
+### MariaDB → MySQL 8 (PR #4)
 
 **Before:** `tug migrate` refused any migration into MySQL 8 whose source `sql_mode` contained values MySQL 8 removed (F18). That covers almost every cPanel/MariaDB → MySQL 8 move.
 
@@ -331,7 +337,7 @@ The migration summary says which applies, for example: `consistent snapshot (glo
 
 **Found on the way** (SP-08 findings 14–18): the `sql_mode` is in every dump file, not just the metadata; MyLoader ignores a session-variable override; MyDumper records its own session `sql_mode` (the basis of the fix); MyLoader hides the real cause of packet failures; crashed restores leave clutter in `/tmp`.
 
-## Hands-on guide and plan clean-up (PR #3)
+### Hands-on guide and plan clean-up (PR #3)
 
 Following the docs on a fresh lab, as a newcomer would, showed they weren't enough to try TugDB by hand.
 
@@ -339,7 +345,7 @@ Following the docs on a fresh lab, as a newcomer would, showed they weren't enou
 - `source tests/lab/env.sh` makes plain `tug` use the lab. New helpers: `make lab-connect`, `make lab-reset`, `lab.sh fix-routines`, `lab.sh sql`. `make lab-e2e` now works on a fresh lab.
 - `plan` no longer checks your own computer for MyDumper (the runner checks the server). Its hints name the real `migrate` flags, and it no longer describes Phase 2 as future work.
 
-## Phase 2: migrations through a runner on the server (PR #2)
+### Phase 2: migrations through a runner on the server (PR #2)
 
 `tug migrate`, `tug status` and `tug logs`. See [How the runner works](docs/reference/runner.md).
 
@@ -354,11 +360,11 @@ Following the docs on a fresh lab, as a newcomer would, showed they weren't enou
 
 **Verified:** about 970,000 rows (179 MB) migrated in about 5 seconds, oracle IDENTICAL; detach and reattach tested mid-migration.
 
-## Documentation (PR #1)
+### Documentation (PR #1)
 
 Guides for getting started, the lab demo and the test lab; CLI reference; troubleshooting; contributor workflow (`CONTRIBUTING.md`).
 
-## Test lab and first cPanel findings
+### Test lab and first cPanel findings
 
 A cPanel → VPS world in Docker (`tests/lab/`): a MariaDB 10.6 "cPanel" source with shared-hosting restrictions, a MySQL 8.0 source, a VPS with SSH and MyDumper, MariaDB 11.4 and MySQL 8.4 destinations, and a fault-injecting proxy. It comes with a generator for hostile test data and an independent checker (the oracle) that compares every row and object.
 
@@ -369,14 +375,14 @@ A cPanel → VPS world in Docker (`tests/lab/`): a MariaDB 10.6 "cPanel" source 
 - MyDumper's exit codes are unreliable (F20);
 - no consistent snapshot is possible without RELOAD when MyISAM tables exist (F21).
 
-## Decisions
+### Decisions
 
 - [ADR 0001](docs/decisions/0001-beat-the-script.md): compete with the 20-line `mydumper | myloader` script by catching its failures (the failure catalogue).
 - [ADR 0002](docs/decisions/0002-v1-scope.md): v1 is Phases 0–3; live migration, the dashboard and PostgreSQL wait for demand.
 - [ADR 0003](docs/decisions/0003-execution-placement.md): the work runs on a server (the destination by default), never through the laptop.
 - [ADR 0004](docs/decisions/0004-testing-strategy.md): testing with an independent oracle, hostile data and a local lab.
 
-## Phase 1: CLI foundation
+### Phase 1: CLI foundation
 
 - `tug connection add|list|test|remove`: direct, SSH tunnel or socket. Passwords live in the OS credential store; SSH host keys are always verified.
 - `tug inspect`: reads server, schema, objects, privileges and owners, metadata only.

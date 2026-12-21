@@ -4,7 +4,7 @@ Move MySQL and MariaDB databases between servers safely. TugDB tells you before 
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> **Status: v1 complete; the first release, v1.0.0, is being prepared.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Until v1.0.0 is published, build it from source ([Getting started](docs/guides/getting-started.md#1-install)).
+> **Status: release candidate v1.0.0-rc.1, for testing before v1.0.0.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Until v1.0.0 is out, install the release candidate with `TUGDB_VERSION=v1.0.0-rc.1` (see [Getting started](docs/guides/getting-started.md#1-install)).
 
 ## Why TugDB exists
 
