@@ -22,7 +22,7 @@ Windows isn't packaged: the CLI builds, but has never been tested there (SSH age
 ## Steps
 
 1. **Everything for the release is merged into `develop`.** The lab passes: `go test -race ./...`, `make lab-e2e DST=vps-mariadb` and `DST=vps-mysql`, the try-it steps.
-2. **Release notes:** `docs/releases/<version>.md`, and the CHANGELOG's "Unreleased" headings for the release's changes become `<version>`.
+2. **Release notes:** `docs/releases/<version>.md`, with absolute links pinned to the tag (relative links don't work on the release page), and the CHANGELOG's "Unreleased" headings for the release's changes become `<version>`.
 3. **Merge `develop` into `main`** (pull request).
 4. **Tag `main`:** `git tag -a v1.0.0 -m "TugDB v1.0.0" && git push origin v1.0.0`.
 5. **Build from the tag** with a clean working tree: `make release VERSION=v1.0.0`. The script refuses uncommitted changes.
@@ -38,9 +38,10 @@ Windows isn't packaged: the CLI builds, but has never been tested there (SSH age
    ```bash
    gh release create v1.0.0 dist/v1.0.0/*.tar.gz dist/v1.0.0/SHA256SUMS \
      --title "TugDB v1.0.0" --notes-file docs/releases/v1.0.0.md
+   # a release candidate (v1.0.0-rc.1): add --prerelease
    ```
 
-   The install script fetches `releases/latest`, so it serves the new version at once.
+   The install script fetches `releases/latest`, so it serves the new version at once. GitHub leaves pre-releases out of "latest": a release candidate is installed with `TUGDB_VERSION=v1.0.0-rc.1`.
 8. **Homebrew** (once a tap repository exists, e.g. `Williamug/homebrew-tap`): copy `dist/v1.0.0/tugdb.rb` to `Formula/tugdb.rb` there. Users then `brew install williamug/tap/tugdb`.
 
 The install script and the downloads only work for everyone once the repository (or at least its releases) is public.
