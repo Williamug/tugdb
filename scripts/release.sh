@@ -2,7 +2,8 @@
 # release.sh builds the TugDB release packages into dist/<version>/:
 #
 #   tugdb_<version>_<os>_<arch>.tar.gz   tug, plus the Linux runner(s) it
-#                                        copies to servers, README, CHANGELOG
+#                                        copies to servers, README, CHANGELOG,
+#                                        LICENSE, NOTICE
 #   SHA256SUMS                           checksums of the packages
 #   tugdb.rb                             Homebrew formula for a tap
 #
@@ -67,7 +68,7 @@ for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
     fi
   done
   cp README.md CHANGELOG.md "$dir/"
-  [ -f LICENSE ] && cp LICENSE "$dir/"
+  cp LICENSE NOTICE "$dir/"
   tar -C "$out/build" "${tarflags[@]}" -czf "$out/$name.tar.gz" "$name"
   echo "  $name.tar.gz"
 done
@@ -84,6 +85,7 @@ cat > "$out/tugdb.rb" <<EOF
 class Tugdb < Formula
   desc "Migrate MySQL and MariaDB databases between servers, verified row by row"
   homepage "https://github.com/Williamug/tugdb"
+  license "Apache-2.0"
   version "${version#v}"
 
   on_macos do
