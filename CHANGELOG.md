@@ -1,8 +1,29 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F30) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F31) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
 ## Unreleased
+
+### Guide: your first real migration (`docs/first-real-migration`)
+
+[Your first real migration](docs/guides/first-real-migration.md): everything a new user needs to move a real site's database, written to be followed on real servers.
+- A checklist of what to gather.
+- Installing `tug`.
+- Preparing the VPS: the SSH host key, MyDumper 1.0+, and a restore user (`127.0.0.1`, because TugDB connects over TCP).
+- cPanel *Remote MySQL* for the VPS's IP, with a check from the VPS.
+- Registering both databases through the VPS, reading `plan`.
+- A rehearsal while the site stays online, then the cut-over.
+- What to do when something fails, cleaning up, and a record sheet for testing the release candidate.
+
+It says plainly that it has been run in the lab but not yet on real hosting.
+
+**New failure F31 (open), found while writing it.** Restoring triggers and functions as an ordinary user into MySQL 8, where binary logging is on by default, fails with ERROR 1419, yet `plan` says feasible.
+- Lab: MariaDB 10.6 → MySQL 8.4 as a user with ALL on its database only.
+- With `log_bin_trust_function_creators = 1`, the same migration completed and verified.
+- The guide gives that workaround and the alternative, a user with global rights.
+- Recorded as ADR 0001 F31 ⏳ (catalogue now 31: 30 handled, 1 open) and SP-08 finding 34. A `plan` check is the planned fix.
+
+Also: the docs index links the guide and counts SP-08's 34 findings (it said 18); `main`'s release merge commits are merged back into `develop`.
 
 ### Install script: clear message when there is no final release (`fix/install-no-final-release`)
 
