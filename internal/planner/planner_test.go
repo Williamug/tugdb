@@ -333,3 +333,89 @@ func TestLoadReportsTheDefaultLimit(t *testing.T) {
 		t.Fatalf("expected the load and a limit of 48, got %+v", f)
 	}
 }
+
+// F31: a destination writing a binary log refuses triggers and functions from
+// a user without SUPER (ERROR 1419), and functions without DETERMINISTIC, NO
+// SQL or READS SQL DATA from anyone (ERROR 1418), unless it trusts function
+// creators.
+func TestBinlogRoutines(t *testing.T) {
+	ordinary := []string{"CREATE", "INSERT", "ALTER", "INDEX", "TRIGGER", "CREATE ROUTINE", "SELECT", "DROP"}
+	tests := []struct {
+		name          string
+		mutate        func(s, d *database.Inventory)
+		routines      Severity // "": no finding
+		unsafe        bool
+		wantFeasible  bool
+		wantInMessage string
+	}{
+		{"binlog on, ordinary user, trigger and function", func(s, d *database.Inventory) {
+			s.Triggers, s.Functions = 2, 1
+		}, Blocker, false, false, "2 trigger(s) and 1 function(s)"},
+		{"binlog on, ordinary user, only a trigger", func(s, d *database.Inventory) {
+			s.Triggers = 1
+		}, Blocker, false, false, "1 trigger(s) with ERROR 1419"},
+		{"binlog on, ordinary user, only procedures, events and views", func(s, d *database.Inventory) {
+			s.Procedures, s.Events, s.Views = 3, 1, 2
+			d.Privileges = append(d.Privileges, "EVENT", "CREATE VIEW")
+		}, "", false, true, ""},
+		{"binlog on, user with SUPER", func(s, d *database.Inventory) {
+			s.Triggers, s.Functions = 2, 1
+			d.Privileges = append(d.Privileges, "SUPER")
+		}, "", false, true, ""},
+		{"binlog on but function creators trusted", func(s, d *database.Inventory) {
+			s.Triggers, s.Functions = 2, 1
+			s.UnsafeFunctions = []string{"f"}
+			d.Binlog.TrustFunctionCreators = true
+		}, "", false, true, ""},
+		{"binlog off", func(s, d *database.Inventory) {
+			s.Triggers, s.Functions = 2, 1
+			s.UnsafeFunctions = []string{"f"}
+			d.Binlog.Enabled = false
+		}, "", false, true, ""},
+		{"roles may grant SUPER: warning only", func(s, d *database.Inventory) {
+			s.Triggers = 1
+			d.PrivilegesIncomplete = true
+		}, Warning, false, true, "ERROR 1419"},
+		{"unsafe function blocks even with SUPER", func(s, d *database.Inventory) {
+			s.Functions = 2
+			s.UnsafeFunctions = []string{"price_with_tax", "slugify"}
+			d.Privileges = append(d.Privileges, "SUPER")
+		}, "", true, false, "price_with_tax, slugify"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, d := baseSource(), baseDest()
+			d.Privileges = append([]string(nil), ordinary...)
+			d.Binlog = database.Binlog{Enabled: true}
+			tt.mutate(s, d)
+			a := Assess(Input{Source: s, Destination: d, Tools: mydumperTools()})
+			f := hasCode(a, "destination.binlog_routines")
+			switch {
+			case tt.routines == "" && f != nil:
+				t.Errorf("unexpected finding: %s", f.Message)
+			case tt.routines != "" && f == nil:
+				t.Errorf("no destination.binlog_routines finding; got %+v", a.Findings)
+			case f != nil && f.Severity != tt.routines:
+				t.Errorf("severity %v, want %v", f.Severity, tt.routines)
+			}
+			u := hasCode(a, "destination.binlog_unsafe_functions")
+			if (u != nil) != tt.unsafe {
+				t.Errorf("unsafe-function finding = %v, want %v", u != nil, tt.unsafe)
+			}
+			if tt.wantInMessage != "" {
+				var msg string
+				for _, x := range []*Finding{f, u} {
+					if x != nil {
+						msg += x.Message + " " + x.Hint
+					}
+				}
+				if !strings.Contains(msg, tt.wantInMessage) || !strings.Contains(msg, "log_bin_trust_function_creators = 1") {
+					t.Errorf("message %q lacks %q or the fix", msg, tt.wantInMessage)
+				}
+			}
+			if a.Feasible != tt.wantFeasible {
+				t.Errorf("feasible = %v, want %v; findings %+v", a.Feasible, tt.wantFeasible, a.Findings)
+			}
+		})
+	}
+}

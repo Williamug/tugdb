@@ -88,6 +88,7 @@ func Assess(in Input) *Assessment {
 		checkCollations,
 		checkSourcePrivileges,
 		checkDestinationPrivileges,
+		checkBinlogRoutines,
 		checkDestinationState,
 		checkConsistency,
 		checkChunking,
@@ -252,6 +253,48 @@ func checkDestinationPrivileges(in Input, a *Assessment) {
 			fmt.Sprintf("Destination user lacks: %s.", strings.Join(missing, ", ")),
 			"Grant these on the destination database, or use a user with broader rights for the restore.")
 	}
+}
+
+// checkBinlogRoutines catches triggers and functions a destination that writes
+// a binary log will refuse (F31). Measured on MySQL 8.0 and 8.4 and MariaDB
+// 10.6 and 11.4 with log_bin on and log_bin_trust_function_creators off:
+// creating a trigger or function needs SUPER (ERROR 1419), and a function
+// declared with none of DETERMINISTIC, NO SQL or READS SQL DATA is refused
+// even with SUPER (ERROR 1418). Procedures, events and views are unaffected.
+func checkBinlogRoutines(in Input, a *Assessment) {
+	d, s := in.Destination, in.Source
+	if !d.Binlog.Enabled || d.Binlog.TrustFunctionCreators {
+		return
+	}
+	const fix = "On the destination: SET GLOBAL log_bin_trust_function_creators = 1; and log_bin_trust_function_creators = 1 under [mysqld] in its configuration, so it survives a restart (on a managed database: its parameter group). Then plan again."
+	if n := s.Triggers + s.Functions; n > 0 && !d.HasPrivilege("SUPER") {
+		sev := Blocker
+		if d.PrivilegesIncomplete {
+			sev = Warning
+		}
+		a.add(sev, "destination.binlog_routines",
+			fmt.Sprintf("The destination writes a binary log and doesn't trust function creators (log_bin_trust_function_creators = OFF), so only a user with SUPER may create triggers and functions. The destination user lacks SUPER: the restore would fail on the first of %s with ERROR 1419.",
+				objectCount(s.Triggers, s.Functions)),
+			fix+" Or restore as a user with SUPER.")
+	}
+	if len(s.UnsafeFunctions) > 0 {
+		a.add(Blocker, "destination.binlog_unsafe_functions",
+			fmt.Sprintf("Function(s) %s are declared with none of DETERMINISTIC, NO SQL or READS SQL DATA. The destination writes a binary log, so it refuses to create them, even for an administrator (ERROR 1418).",
+				strings.Join(s.UnsafeFunctions, ", ")),
+			fix+" Or, on the source, re-create them with the characteristic that describes them (e.g. DETERMINISTIC or READS SQL DATA).")
+	}
+}
+
+// objectCount names "2 trigger(s) and 1 function(s)", leaving out zeros.
+func objectCount(triggers, functions int) string {
+	var parts []string
+	if triggers > 0 {
+		parts = append(parts, fmt.Sprintf("%d trigger(s)", triggers))
+	}
+	if functions > 0 {
+		parts = append(parts, fmt.Sprintf("%d function(s)", functions))
+	}
+	return strings.Join(parts, " and ")
 }
 
 func checkDestinationState(in Input, a *Assessment) {
