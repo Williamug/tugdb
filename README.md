@@ -1,5 +1,7 @@
 # TugDB
 
+[![CI](https://github.com/Williamug/tugdb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Williamug/tugdb/actions/workflows/ci.yml)
+
 Move MySQL and MariaDB databases between servers safely. TugDB tells you before you start what would go wrong, copies the data on a server rather than through your laptop, and proves the copy is identical before calling it done.
 
 > Pronounced "tug D-B". The command is `tug`.

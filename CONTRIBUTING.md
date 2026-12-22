@@ -32,6 +32,19 @@ gh pr create --base develop
 - Keep a pull request to one change. Split unrelated work into separate PRs.
 - Merging into `develop` happens after review. `develop` is merged into `main` for a release.
 
+## Continuous integration
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and on pushes to `develop` and `main`:
+
+| Job | Checks |
+|---|---|
+| Unit tests (Ubuntu and macOS) | `gofmt`, `go vet`, `go test -race ./...` |
+| Builds and scripts | Builds for every release platform plus Windows; the integration tests compile; ShellCheck on `scripts/` and `lab.sh`; `scripts/release.sh` end to end with a throwaway version; the install script installs that build |
+
+A pull request is merged only with CI green. CI doesn't run the integration tests or the lab: they need Docker databases and an SSH host, so they still run locally before every pull request, as above, and the pull request says which ones ran.
+
+The workflow pins each action to a full commit hash (with the version in a comment). To update an action, take the new release's commit from its repository.
+
 ## Commits
 
 - First line: imperative and under ~70 characters ("Add hidden-routine check to plan"). Blank line, then the why.
