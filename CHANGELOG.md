@@ -2,9 +2,11 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F31) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased
+## v1.0.0-rc.2 (2026-12-22)
 
-### `plan` catches triggers and functions a binary-logging destination refuses (F31, `fix/f31-binlog-routines`)
+The second release candidate. `plan` now catches failure F31, which writing the real-migration guide uncovered. There's also CI on every pull request, the guide itself, and a clearer install-script message. [Release notes](docs/releases/v1.0.0-rc.2.md).
+
+### `plan` catches triggers and functions a binary-logging destination refuses (F31, PR #27)
 
 Found while writing the real-migration guide. `plan` said feasible, and the restore failed.
 
@@ -48,7 +50,7 @@ Actions are pinned to commit hashes. The lab tests still run locally before each
 
 ShellCheck found one real bug in `scripts/release.sh`. With `pipefail`, `tar --version | grep -q bsdtar` could fail when `grep` stopped reading early, and the script would then pick GNU tar's options on a Mac. It now matches the text without a pipe. Two intentional cases in `lab.sh` are marked.
 
-### Guide: your first real migration (`docs/first-real-migration`)
+### Guide: your first real migration (PR #25)
 
 [Your first real migration](docs/guides/first-real-migration.md): everything a new user needs to move a real site's database, written to be followed on real servers.
 - A checklist of what to gather.
@@ -69,7 +71,7 @@ It says plainly that it has been run in the lab but not yet on real hosting.
 
 Also: the docs index links the guide and counts SP-08's 34 findings (it said 18); `main`'s release merge commits are merged back into `develop`.
 
-### Install script: clear message when there is no final release (`fix/install-no-final-release`)
+### Install script: clear message when there is no final release (PR #23)
 
 Without `TUGDB_VERSION`, the script installs the latest final release. While only release candidates exist, GitHub's "latest" link leads to the releases page, and the script stopped with "not a version: releases" (found testing v1.0.0-rc.1 from GitHub). It now says there is no final release yet, and shows how to install a release candidate with `TUGDB_VERSION`. A failed lookup now says that GitHub couldn't be reached.
 
