@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from nothing to a verified migration between two real databases.
+This guide takes you from nothing to a verified migration between two real databases, and documents every option. For a guided, step-by-step move of a website's database (VPS preparation, cPanel remote access, rehearsal and cut-over), follow [Your first real migration](first-real-migration.md).
 
 ## 1. Install
 
