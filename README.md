@@ -1,10 +1,12 @@
 # TugDB
 
+[![CI](https://github.com/Williamug/tugdb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Williamug/tugdb/actions/workflows/ci.yml)
+
 Move MySQL and MariaDB databases between servers safely. TugDB tells you before you start what would go wrong, copies the data on a server rather than through your laptop, and proves the copy is identical before calling it done.
 
 > Pronounced "tug D-B". The command is `tug`.
 >
-> **Status: release candidate v1.0.0-rc.1, for testing before v1.0.0.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Until v1.0.0 is out, install the release candidate with `TUGDB_VERSION=v1.0.0-rc.1` (see [Getting started](docs/guides/getting-started.md#1-install)).
+> **Status: release candidate v1.0.0-rc.2, for testing before v1.0.0.** Planning, migration and row-by-row verification work and are tested against real MySQL and MariaDB servers in a local lab. An interrupted migration resumes from what it finished, and the migration pauses while the source is busy. Until v1.0.0 is out, install the release candidate with `TUGDB_VERSION=v1.0.0-rc.2` (see [Getting started](docs/guides/getting-started.md#1-install)).
 
 ## Why TugDB exists
 
@@ -16,7 +18,7 @@ Anyone can copy a database with `mydumper | ssh | myloader`, and most of the tim
 - triggers were recreated under different SQL rules, so the application behaves differently afterwards;
 - every row count matches but some rows' content doesn't.
 
-TugDB is built around a **catalogue of 30 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
+TugDB is built around a **catalogue of 31 such failures**, each found in research or in the test lab, and each with a check, a fix or a clear explanation ([ADR 0001](docs/decisions/0001-beat-the-script.md)). That catalogue, not the copying, is the product.
 
 ## How it works
 
@@ -69,7 +71,7 @@ Migration mig-20261220-131743-2c94 completed.
 
 ## What it catches
 
-A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 30 with their state.
+A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 31 with their state.
 
 | Failure | What TugDB does |
 |---|---|
@@ -119,6 +121,8 @@ tug verify old new     # compare again at any time (reads only)
 ```
 
 Other ways to install, including from source: [Getting started](docs/guides/getting-started.md#1-install).
+
+For a real site, **[Your first real migration](docs/guides/first-real-migration.md)** walks through everything from installing to the cut-over.
 
 To try it without real servers, **[Try TugDB yourself](docs/guides/try-it.md)** walks you through moving a pretend cPanel database to a pretend VPS, all in Docker on your laptop, in about 15 minutes.
 

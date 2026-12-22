@@ -9,7 +9,8 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 | If you want to… | Read |
 |---|---|
 | **Try it yourself on your laptop (start here)** | [Try TugDB yourself](guides/try-it.md) |
-| Install TugDB and run a migration on real servers | [Getting started](guides/getting-started.md) |
+| **Move a real site's database, step by step** | [Your first real migration](guides/first-real-migration.md) |
+| Install TugDB and look up every option | [Getting started](guides/getting-started.md) |
 | See it working, step by step, on your laptop | [The lab demo](guides/lab-demo.md) |
 | Look up a command or flag | [CLI reference](reference/cli.md) |
 | Understand what runs on the server | [How the runner works](reference/runner.md) |
@@ -41,7 +42,7 @@ Decision records override the original spec where they differ.
 
 | Spike | Result |
 |---|---|
-| [SP-08](spikes/SP-08-cpanel-restrictions.md) | What works on cPanel-style shared hosting and with MyDumper/MyLoader: 18 findings; every problem found is now handled by `plan` or the runner. |
+| [SP-08](spikes/SP-08-cpanel-restrictions.md) | What works on cPanel-style shared hosting and with MyDumper/MyLoader: 35 findings; every problem found is now handled by `plan` or the runner. |
 
 ## Roadmap at a glance
 

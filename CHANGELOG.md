@@ -1,10 +1,77 @@
 # Changelog
 
-What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F30) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
+What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F31) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
-## Unreleased
+## v1.0.0-rc.2 (2026-12-22)
 
-### Install script: clear message when there is no final release (`fix/install-no-final-release`)
+The second release candidate. `plan` now catches failure F31, which writing the real-migration guide uncovered. There's also CI on every pull request, the guide itself, and a clearer install-script message. [Release notes](docs/releases/v1.0.0-rc.2.md).
+
+### `plan` catches triggers and functions a binary-logging destination refuses (F31, PR #27)
+
+Found while writing the real-migration guide. `plan` said feasible, and the restore failed.
+
+**The rule,** measured on MySQL 8.0 and 8.4 and on MariaDB 10.6 and 11.4 with binary logging on and `log_bin_trust_function_creators` off:
+- Creating a trigger or a function needs SUPER (ERROR 1419). Procedures, events and views don't.
+- A function declared with none of DETERMINISTIC, NO SQL or READS SQL DATA is refused even for root (ERROR 1418).
+- The variable set to 1 lifts both.
+- MySQL 8 logs by default, so restoring a WordPress or WooCommerce database as an ordinary user hits this.
+
+**Now:**
+- `inspect` reads `log_bin_trust_function_creators`, and lists the source's functions without one of those characteristics.
+- `plan` blocks on either case, naming the triggers and functions and the fixes: the variable (and its config line, or a managed database's parameter group), a user with SUPER, or declaring the functions.
+- When roles may grant SUPER, the first case is a warning instead.
+
+**Tested:**
+
+| Test | Result |
+|---|---|
+| Unit tests | 8 cases, firing and not firing |
+| Integration test, MySQL 8.4 and MariaDB 11.4 | Reads the variable, finds the undeclared function, sees root's SUPER |
+| Lab: the guide's ordinary user into MySQL 8.4 | Blocked; completes and verifies after the fix |
+| Lab: an undeclared function, root restorer | Blocked; completes after the fix |
+| MariaDB destination (log off) | No finding |
+| e2e into both destinations | IDENTICAL |
+
+**Docs:**
+- ADR 0001 F31 ✅ (all 31 handled again), SP-08 findings 34 and 35;
+- the guide: `plan` catches it from rc.2;
+- two troubleshooting rows, the getting-started check list.
+
+### Continuous integration (PR #26)
+
+GitHub Actions now checks every pull request, and every push to `develop` and `main`:
+- **On Ubuntu and macOS:** `gofmt`, `go vet` and the unit tests with `-race`.
+- **Builds:** every release platform, plus Windows.
+- **The integration tests compile** (they still run locally, against Docker).
+- **ShellCheck** on the scripts.
+- **The release script end to end,** with a throwaway version and its checksums verified, and the install script installing that build.
+
+Actions are pinned to commit hashes. The lab tests still run locally before each pull request: they need Docker databases and an SSH host. See CONTRIBUTING.
+
+ShellCheck found one real bug in `scripts/release.sh`. With `pipefail`, `tar --version | grep -q bsdtar` could fail when `grep` stopped reading early, and the script would then pick GNU tar's options on a Mac. It now matches the text without a pipe. Two intentional cases in `lab.sh` are marked.
+
+### Guide: your first real migration (PR #25)
+
+[Your first real migration](docs/guides/first-real-migration.md): everything a new user needs to move a real site's database, written to be followed on real servers.
+- A checklist of what to gather.
+- Installing `tug`.
+- Preparing the VPS: the SSH host key, MyDumper 1.0+, and a restore user (`127.0.0.1`, because TugDB connects over TCP).
+- cPanel *Remote MySQL* for the VPS's IP, with a check from the VPS.
+- Registering both databases through the VPS, reading `plan`.
+- A rehearsal while the site stays online, then the cut-over.
+- What to do when something fails, cleaning up, and a record sheet for testing the release candidate.
+
+It says plainly that it has been run in the lab but not yet on real hosting.
+
+**New failure F31 (open), found while writing it.** Restoring triggers and functions as an ordinary user into MySQL 8, where binary logging is on by default, fails with ERROR 1419, yet `plan` says feasible.
+- Lab: MariaDB 10.6 → MySQL 8.4 as a user with ALL on its database only.
+- With `log_bin_trust_function_creators = 1`, the same migration completed and verified.
+- The guide gives that workaround and the alternative, a user with global rights.
+- Recorded as ADR 0001 F31 ⏳ (catalogue now 31: 30 handled, 1 open) and SP-08 finding 34. A `plan` check is the planned fix.
+
+Also: the docs index links the guide and counts SP-08's 34 findings (it said 18); `main`'s release merge commits are merged back into `develop`.
+
+### Install script: clear message when there is no final release (PR #23)
 
 Without `TUGDB_VERSION`, the script installs the latest final release. While only release candidates exist, GitHub's "latest" link leads to the releases page, and the script stopped with "not a version: releases" (found testing v1.0.0-rc.1 from GitHub). It now says there is no final release yet, and shows how to install a release candidate with `TUGDB_VERSION`. A failed lookup now says that GitHub couldn't be reached.
 

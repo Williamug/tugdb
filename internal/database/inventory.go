@@ -72,6 +72,10 @@ type Binlog struct {
 	Format   string `json:"format,omitempty"`    // ROW, STATEMENT, MIXED.
 	RowImage string `json:"row_image,omitempty"` // FULL, MINIMAL, NOBLOB.
 	GTIDMode string `json:"gtid_mode,omitempty"` // MySQL only; MariaDB always has GTIDs.
+	// TrustFunctionCreators is log_bin_trust_function_creators. With the log
+	// on and this off, only SUPER may create triggers and functions, and
+	// functions must be declared DETERMINISTIC, NO SQL or READS SQL DATA (F31).
+	TrustFunctionCreators bool `json:"trust_function_creators,omitempty"`
 }
 
 // Inventory is everything the planner needs to know about one side.
@@ -113,6 +117,10 @@ type Inventory struct {
 	// it see stored routines at all: information_schema then lists none, with
 	// no error, and Procedures/Functions count only what it happens to own (F23).
 	RoutinesInvisible bool `json:"routines_invisible,omitempty"`
+	// UnsafeFunctions are functions declared with none of DETERMINISTIC,
+	// NO SQL or READS SQL DATA: a server writing a binary log refuses to
+	// create them, even for SUPER, unless it trusts function creators (F31).
+	UnsafeFunctions []string `json:"unsafe_functions,omitempty"`
 	// Accounts lists every "user@host" on the server, or is nil when the
 	// connecting user cannot read mysql.user.
 	Accounts []string `json:"-"`

@@ -36,7 +36,7 @@ build() { # os arch file
 
 # Plain archives: no macOS metadata (GNU tar warns about it on servers), and
 # owned by root rather than whoever built them.
-if tar --version 2>/dev/null | grep -q bsdtar; then
+if [[ "$(tar --version 2>/dev/null)" == *bsdtar* ]]; then
   export COPYFILE_DISABLE=1
   tarflags=(--no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root)
 else

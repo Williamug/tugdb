@@ -60,6 +60,23 @@ func TestInspect(t *testing.T) {
 					t.Fatalf("%s: %v", q, err)
 				}
 			}
+			// F31: a function declared with none of DETERMINISTIC, NO SQL or
+			// READS SQL DATA. A server writing a binary log refuses it unless
+			// function creators are trusted, so trust them while creating it.
+			var trusted string
+			if err := conn.DB.QueryRowContext(ctx, "SELECT @@GLOBAL.log_bin_trust_function_creators").Scan(&trusted); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{
+				"SET GLOBAL log_bin_trust_function_creators = 1",
+				"CREATE FUNCTION it_shop.f_unsafe() RETURNS INT RETURN 1",
+				"CREATE FUNCTION it_shop.f_safe() RETURNS INT DETERMINISTIC RETURN 2",
+				"SET GLOBAL log_bin_trust_function_creators = " + trusted,
+			} {
+				if _, err := conn.DB.ExecContext(ctx, q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
 
 			inv, err := conn.Inspect(ctx)
 			if err != nil {
@@ -80,6 +97,15 @@ func TestInspect(t *testing.T) {
 			}
 			if !inv.HasPrivilege("SELECT") {
 				t.Error("root should have SELECT")
+			}
+			if !inv.HasPrivilege("SUPER") {
+				t.Errorf("root should have SUPER; privileges %v", inv.Privileges)
+			}
+			if inv.Functions != 2 || strings.Join(inv.UnsafeFunctions, ",") != "f_unsafe" {
+				t.Errorf("functions = %d, unsafe = %v, want 2 and [f_unsafe]", inv.Functions, inv.UnsafeFunctions)
+			}
+			if want := trusted == "1"; inv.Binlog.TrustFunctionCreators != want {
+				t.Errorf("trust function creators = %v, server says %s", inv.Binlog.TrustFunctionCreators, trusted)
 			}
 
 			// A destination database that does not exist yet must still be inspectable.

@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from nothing to a verified migration between two real databases.
+This guide takes you from nothing to a verified migration between two real databases, and documents every option. For a guided, step-by-step move of a website's database (VPS preparation, cPanel remote access, rehearsal and cut-over), follow [Your first real migration](first-real-migration.md).
 
 ## 1. Install
 
@@ -113,6 +113,7 @@ What `plan` checks today:
 - MySQL ↔ MariaDB moves and version downgrades;
 - collations the destination doesn't support;
 - privileges the destination user needs for the objects being moved;
+- triggers and functions a destination writing a binary log would refuse (no SUPER, or functions not declared DETERMINISTIC, NO SQL or READS SQL DATA);
 - a read-only or non-empty destination;
 - objects owned by accounts that don't exist on the destination;
 - `max_allowed_packet` too small for large rows;

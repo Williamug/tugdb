@@ -23,6 +23,7 @@ up() {
     if ssh-keyscan -p 2222 -t ed25519 127.0.0.1 >"$SECRETS/known_hosts" 2>/dev/null && [ -s "$SECRETS/known_hosts" ]; then break; fi
     sleep 1
   done
+  # shellcheck disable=SC2016 # expanded on the VPS, not here
   "${SSH[@]}" 'echo "VPS reachable over SSH as $(whoami); $(mydumper --version | head -1)"'
 }
 
@@ -184,6 +185,7 @@ SQL
   have="$(tug connection list 2>/dev/null | awk 'NR>1 {print $1}')"
   say "Registering the connections mysql8-app and old-mariadb"
   for c in "mysql8-app src-mysql" "old-mariadb src-cpanel"; do
+    # shellcheck disable=SC2086 # split the entry into its fields
     set -- $c
     if grep -qx "$1" <<<"$have"; then echo "Connection \"$1\" already registered."; continue; fi
     tug connection add "$1" --host "$2" --database app8 --user app_user "${via[@]}" --ssh-key "$key"
