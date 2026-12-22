@@ -4,6 +4,37 @@ What has been built so far, in order, and what the test lab found along the way.
 
 ## Unreleased
 
+### `plan` catches triggers and functions a binary-logging destination refuses (F31, `fix/f31-binlog-routines`)
+
+Found while writing the real-migration guide. `plan` said feasible, and the restore failed.
+
+**The rule,** measured on MySQL 8.0 and 8.4 and on MariaDB 10.6 and 11.4 with binary logging on and `log_bin_trust_function_creators` off:
+- Creating a trigger or a function needs SUPER (ERROR 1419). Procedures, events and views don't.
+- A function declared with none of DETERMINISTIC, NO SQL or READS SQL DATA is refused even for root (ERROR 1418).
+- The variable set to 1 lifts both.
+- MySQL 8 logs by default, so restoring a WordPress or WooCommerce database as an ordinary user hits this.
+
+**Now:**
+- `inspect` reads `log_bin_trust_function_creators`, and lists the source's functions without one of those characteristics.
+- `plan` blocks on either case, naming the triggers and functions and the fixes: the variable (and its config line, or a managed database's parameter group), a user with SUPER, or declaring the functions.
+- When roles may grant SUPER, the first case is a warning instead.
+
+**Tested:**
+
+| Test | Result |
+|---|---|
+| Unit tests | 8 cases, firing and not firing |
+| Integration test, MySQL 8.4 and MariaDB 11.4 | Reads the variable, finds the undeclared function, sees root's SUPER |
+| Lab: the guide's ordinary user into MySQL 8.4 | Blocked; completes and verifies after the fix |
+| Lab: an undeclared function, root restorer | Blocked; completes after the fix |
+| MariaDB destination (log off) | No finding |
+| e2e into both destinations | IDENTICAL |
+
+**Docs:**
+- ADR 0001 F31 ✅ (all 31 handled again), SP-08 findings 34 and 35;
+- the guide: `plan` catches it from rc.2;
+- two troubleshooting rows, the getting-started check list.
+
 ### Guide: your first real migration (`docs/first-real-migration`)
 
 [Your first real migration](docs/guides/first-real-migration.md): everything a new user needs to move a real site's database, written to be followed on real servers.

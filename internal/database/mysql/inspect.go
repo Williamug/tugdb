@@ -56,7 +56,7 @@ func (c *Conn) server(ctx context.Context, inv *database.Inventory) error {
 
 func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 	rows, err := c.DB.QueryContext(ctx, `SHOW GLOBAL VARIABLES WHERE Variable_name IN
-		('log_bin','binlog_format','binlog_row_image','gtid_mode','max_connections','read_only','time_zone','system_time_zone','sql_mode','max_allowed_packet')`)
+		('log_bin','binlog_format','binlog_row_image','gtid_mode','log_bin_trust_function_creators','max_connections','read_only','time_zone','system_time_zone','sql_mode','max_allowed_packet')`)
 	if err != nil {
 		return err
 	}
@@ -77,6 +77,8 @@ func (c *Conn) variables(ctx context.Context, inv *database.Inventory) error {
 		Format:   vars["binlog_format"],
 		RowImage: vars["binlog_row_image"],
 		GTIDMode: vars["gtid_mode"],
+
+		TrustFunctionCreators: isOn(vars["log_bin_trust_function_creators"]),
 	}
 	inv.MaxConnections, _ = strconv.Atoi(vars["max_connections"])
 	inv.ReadOnly = isOn(vars["read_only"])
@@ -198,6 +200,15 @@ func (c *Conn) objects(ctx context.Context, inv *database.Inventory) error {
 			return err
 		}
 	}
+	unsafe, err := c.strings(ctx, `
+		SELECT ROUTINE_NAME FROM information_schema.ROUTINES
+		WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'
+		  AND IS_DETERMINISTIC = 'NO' AND SQL_DATA_ACCESS NOT IN ('NO SQL', 'READS SQL DATA')
+		ORDER BY ROUTINE_NAME`, c.Database)
+	if err != nil {
+		return err
+	}
+	inv.UnsafeFunctions = unsafe
 	return nil
 }
 

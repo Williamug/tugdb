@@ -42,7 +42,7 @@ Decision records override the original spec where they differ.
 
 | Spike | Result |
 |---|---|
-| [SP-08](spikes/SP-08-cpanel-restrictions.md) | What works on cPanel-style shared hosting and with MyDumper/MyLoader: 34 findings; every problem found is now handled by `plan` or the runner. |
+| [SP-08](spikes/SP-08-cpanel-restrictions.md) | What works on cPanel-style shared hosting and with MyDumper/MyLoader: 35 findings; every problem found is now handled by `plan` or the runner. |
 
 ## Roadmap at a glance
 

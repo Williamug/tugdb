@@ -113,6 +113,7 @@ What `plan` checks today:
 - MySQL ↔ MariaDB moves and version downgrades;
 - collations the destination doesn't support;
 - privileges the destination user needs for the objects being moved;
+- triggers and functions a destination writing a binary log would refuse (no SUPER, or functions not declared DETERMINISTIC, NO SQL or READS SQL DATA);
 - a read-only or non-empty destination;
 - objects owned by accounts that don't exist on the destination;
 - `max_allowed_packet` too small for large rows;

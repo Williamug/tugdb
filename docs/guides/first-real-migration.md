@@ -96,11 +96,11 @@ GRANT ALL PRIVILEGES ON shop.* TO 'tugdb'@'127.0.0.1';
 - `127.0.0.1`, not `localhost`: TugDB connects over TCP (through SSH, then to `127.0.0.1:3306`), and MySQL may not match a TCP connection to a `localhost` account.
 - `shop` is the database name on the VPS. TugDB creates it if it doesn't exist yet; `ALL PRIVILEGES ON shop.*` allows that.
 - Restoring as such a user was tested in the lab with MariaDB (SP-08 finding 30).
-- **MySQL 8 and a site with triggers or stored functions** (WooCommerce and many plugins have some): MySQL 8 turns binary logging on by default, and then an ordinary user may not create them. **`plan` doesn't catch this yet** (failure F31): it says feasible, and the restore fails with `ERROR 1419 … You do not have the SUPER privilege and binary logging is enabled`. Before migrating, do one of these:
+- **MySQL 8 and a site with triggers or stored functions** (WooCommerce and many plugins have some): MySQL 8 turns binary logging on by default, and then an ordinary user may not create them (failure F31). From v1.0.0-rc.2, `plan` stops you with *"The destination writes a binary log and doesn't trust function creators"*. With rc.1 it says feasible, and the restore then fails with `ERROR 1419 … You do not have the SUPER privilege and binary logging is enabled`. Either way, do one of these:
   - allow it on the server: `SET GLOBAL log_bin_trust_function_creators = 1;` (tested in the lab), plus `log_bin_trust_function_creators = 1` under `[mysqld]` in the server's configuration so it survives a restart;
   - or restore as a user with global rights: `GRANT ALL PRIVILEGES ON *.* TO 'tugdb'@'127.0.0.1';` (what the lab's restore users have).
 
-  MariaDB applies the same rule when its binary log is on; it is off by default.
+  MariaDB applies the same rule when its binary log is on; it is off by default. A function declared with none of DETERMINISTIC, NO SQL or READS SQL DATA is refused even for an administrator (ERROR 1418); `plan` names such functions, and the first option fixes them too.
 
 ## 3. Let the VPS read the source
 
