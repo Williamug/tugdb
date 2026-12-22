@@ -2,7 +2,7 @@
 
 A step-by-step walk-through for moving a real website's database with TugDB: from a shared host (cPanel) or any MySQL/MariaDB server, to a VPS you control. It covers everything between "I have nothing installed" and "the site runs on the new server".
 
-> **Status of this guide.** It was written for v1.0.0-rc.1. Every TugDB step in it has been run in the [test lab](test-lab.md), which imitates a cPanel host and a VPS. It has **not yet been followed on real hosting**. If a step goes differently on your servers, that is exactly what the release candidate is for: note it in [the record sheet](#record-sheet) and [report it](https://github.com/Williamug/tugdb/issues).
+> **Status of this guide.** It was written for v1.0.0-rc.1 and updated for v1.0.0-rc.2. Every TugDB step in it has been run in the [test lab](test-lab.md), which imitates a cPanel host and a VPS. It has **not yet been followed on real hosting**. If a step goes differently on your servers, that is exactly what the release candidate is for: note it in [the record sheet](#record-sheet) and [report it](https://github.com/Williamug/tugdb/issues).
 
 **Use a test site first,** or a copy of a real one: something you can migrate twice without anyone noticing.
 
@@ -42,11 +42,11 @@ Gather these before you start. Steps 2 and 3 show how to set up what's missing.
 macOS or Linux (on Windows, use WSL):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Williamug/tugdb/main/scripts/install.sh | TUGDB_VERSION=v1.0.0-rc.1 sh
+curl -fsSL https://raw.githubusercontent.com/Williamug/tugdb/main/scripts/install.sh | TUGDB_VERSION=v1.0.0-rc.2 sh
 tug version
 ```
 
-- Expected: `TugDB v1.0.0-rc.1 (commit ae6d5c0)`.
+- Expected: `TugDB v1.0.0-rc.2 (commit …)`, the commit the release was built from.
 - `TUGDB_VERSION` is needed while only release candidates exist. Once v1.0.0 is out, leave it off.
 - The script checks the download against the release's checksums, installs into `~/.local/share/tugdb`, and links `~/.local/bin/tug`. If `~/.local/bin` isn't in your PATH, it prints the line to add.
 - Other ways to install: [Getting started](getting-started.md#1-install).
