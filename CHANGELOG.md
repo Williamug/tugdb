@@ -4,6 +4,19 @@ What has been built so far, in order, and what the test lab found along the way.
 
 ## Unreleased
 
+### Continuous integration (`ci/unit-tests`)
+
+GitHub Actions now checks every pull request, and every push to `develop` and `main`:
+- **On Ubuntu and macOS:** `gofmt`, `go vet` and the unit tests with `-race`.
+- **Builds:** every release platform, plus Windows.
+- **The integration tests compile** (they still run locally, against Docker).
+- **ShellCheck** on the scripts.
+- **The release script end to end,** with a throwaway version and its checksums verified, and the install script installing that build.
+
+Actions are pinned to commit hashes. The lab tests still run locally before each pull request: they need Docker databases and an SSH host. See CONTRIBUTING.
+
+ShellCheck found one real bug in `scripts/release.sh`. With `pipefail`, `tar --version | grep -q bsdtar` could fail when `grep` stopped reading early, and the script would then pick GNU tar's options on a Mac. It now matches the text without a pipe. Two intentional cases in `lab.sh` are marked.
+
 ### Guide: your first real migration (`docs/first-real-migration`)
 
 [Your first real migration](docs/guides/first-real-migration.md): everything a new user needs to move a real site's database, written to be followed on real servers.

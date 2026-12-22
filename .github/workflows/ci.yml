@@ -1,0 +1,75 @@
+# Unit tests and static checks on every pull request and on the main branches.
+# The lab tests (Docker: real MySQL/MariaDB servers and an SSH host) still run
+# locally before each pull request; see CONTRIBUTING.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # TugDB runs on macOS and Linux.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test -race -count=1 ./...
+
+  build:
+    name: Builds and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Cross-builds
+        # The release platforms, plus Windows, which isn't packaged but must
+        # keep compiling.
+        run: |
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
+            echo "== $target"
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -o /dev/null ./cmd/tug
+          done
+      - name: Integration tests compile
+        # They need Docker databases to run; here they only have to compile.
+        run: go vet -tags integration ./...
+      - name: ShellCheck
+        run: shellcheck scripts/install.sh scripts/release.sh tests/lab/scripts/lab.sh
+      - name: Release packages
+        # The release script end to end, with a throwaway version.
+        run: |
+          ALLOW_DIRTY=1 scripts/release.sh v0.0.0-ci
+          ls -l dist/v0.0.0-ci
+          (cd dist/v0.0.0-ci && sha256sum -c SHA256SUMS)
+      - name: Install script
+        run: |
+          TUGDB_VERSION=v0.0.0-ci TUGDB_DOWNLOAD_URL="file://$PWD/dist/v0.0.0-ci" \
+            TUGDB_INSTALL_DIR="$RUNNER_TEMP/share" TUGDB_BIN_DIR="$RUNNER_TEMP/bin" sh scripts/install.sh
+          "$RUNNER_TEMP/bin/tug" version | grep -q '^TugDB v0.0.0-ci (commit '
+          ls "$RUNNER_TEMP/share/v0.0.0-ci/tug-linux-arm64"
