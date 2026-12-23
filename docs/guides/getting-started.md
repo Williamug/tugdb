@@ -154,7 +154,7 @@ What happens:
 1. **Plan.** The same checks as `tug plan`. Blockers stop everything before any data moves.
 2. **Your choices.** Some findings need an explicit decision, and `migrate` refuses until you make it:
    - destination not empty → `--overwrite` (tables with the same names are dropped and replaced; other tables are left alone);
-   - views/triggers/routines owned by accounts missing on the destination → `--definers reown` (the destination user owns them; recommended) or `--definers keep` (create those accounts first).
+   - views/triggers/routines owned by accounts missing on the destination, or that your destination user can't check → `--definers reown` (the destination user owns them; recommended) or `--definers keep` (create those accounts first).
 3. **Summary and confirmation.** Where it runs, whether the snapshot is consistent, what gets overwritten. Answer `y`, or pass `--yes`.
 4. **Runner.** TugDB copies itself to the server over SSH (the destination's SSH host by default, else the source's) and starts there, detached. The data flows source → server → destination and never through your computer.
 5. **Stages.** preflight (tools, reachability from the server, disk space) → extract (MyDumper) → restore (MyLoader) → verify → cleanup.
@@ -167,7 +167,7 @@ What happens:
 [5/5] cleanup   ✓  0s  staged dump deleted
 ```
 
-A migration is **completed** only if verification passes: identical lists of tables, views, triggers, routines, events and foreign keys; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
+A migration is **completed** only if verification passes: every table, view, trigger, routine, event and foreign key of the source is there; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
 
 ### Detaching and reattaching
 

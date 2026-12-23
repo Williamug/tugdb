@@ -5,6 +5,8 @@ package migrate
 import (
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 
 	"github.com/williamug/tugdb/internal/connection"
 	"github.com/williamug/tugdb/internal/runner"
@@ -31,6 +33,14 @@ func Place(src, dst *connection.Connection) (*Placement, error) {
 			return nil, fmt.Errorf("connection %q uses a local socket, which the runner server cannot reach; register it with --host (and --ssh-host if needed)", c.Name)
 		}
 	}
+	// Without SSH, a loopback address means this computer. The runner works on
+	// another one, where it would lead to that server's own database.
+	for _, p := range [][2]*connection.Connection{{src, dst}, {dst, src}} {
+		if c, other := p[0], p[1]; c.SSH == nil && other.SSH != nil && isLoopback(c.Host) {
+			return nil, fmt.Errorf("connection %q is a database on this computer (%s), but the migration runs on %s, where that address means the server itself. Register it with an address that server can reach, or with --ssh-host if the database is on it",
+				c.Name, c.Host, other.SSH.Host)
+		}
+	}
 	switch {
 	case dst.SSH != nil:
 		if src.SSH != nil && !sameHost(src.SSH, dst.SSH) {
@@ -48,6 +58,11 @@ func Place(src, dst *connection.Connection) (*Placement, error) {
 	default:
 		return nil, fmt.Errorf("%w. Re-add the destination with --ssh-host so TugDB can run there (the data then never passes through this computer)", ErrNoRunnerHost)
 	}
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
 }
 
 func sameHost(a, b *connection.SSH) bool {

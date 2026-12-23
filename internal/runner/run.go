@@ -28,7 +28,9 @@ type Runner struct {
 	secrets Secrets
 	mu      sync.Mutex
 	state   State
-	saveMu  sync.Mutex // one state file write at a time, in order
+	// Option files for MyDumper and MyLoader, with the passwords.
+	sourceConf, destinationConf string
+	saveMu                      sync.Mutex // one state file write at a time, in order
 
 	// Resume continues a failed or interrupted migration in the same run
 	// folder (F12); prev is the state the previous attempt left.
@@ -139,6 +141,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	r.save()
 
+	r.removeOldConf()
 	err := r.loadSecrets()
 	if err == nil {
 		err = r.job.Validate()
@@ -148,7 +151,6 @@ func (r *Runner) Run(ctx context.Context) error {
 		defer r.closeLoad()
 		err = r.pipeline(ctx)
 	}
-	r.removeDefaultsFiles()
 
 	r.mu.Lock()
 	now := time.Now().UTC()
@@ -244,12 +246,8 @@ func (r *Runner) preflight(ctx context.Context) (string, error) {
 	if r.job.MaxLoad > 0 {
 		sessionVars = append(sessionVars, fmt.Sprintf("net_write_timeout=%d", ThrottleTimeout))
 	}
-	if err := os.WriteFile(r.defaultsPath("source"), []byte(DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, &dataMode, sessionVars...)), 0o600); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(r.defaultsPath("destination"), []byte(DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword, nil)), 0o600); err != nil {
-		return "", err
-	}
+	r.sourceConf = DefaultsFile("mydumper", r.job.Source, r.secrets.SourcePassword, &dataMode, sessionVars...)
+	r.destinationConf = DefaultsFile("myloader", r.job.Destination, r.secrets.DestinationPassword, nil)
 	if r.job.LockMode == LockNone {
 		r.warn("Extraction runs without locks (no RELOAD privilege and non-InnoDB tables): the copy is only consistent if the application has stopped writing.")
 	}
@@ -273,7 +271,7 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 		}
 		logPath := filepath.Join(r.Dir, "extract.log")
 		stop := r.watchSize(dump)
-		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, r.defaultsPath("source"), dump), logPath,
+		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, defaultsFD, dump), r.sourceConf, logPath,
 			func(p *os.Process) func() {
 				if th == nil {
 					return func() {}
@@ -406,7 +404,7 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 	if restoreBegan(r.prev) {
 		return r.resumeRestore(ctx, notes)
 	}
-	if err := r.runMyLoader(ctx, MyLoaderArgs(&r.job, r.defaultsPath("destination"), filepath.Join(r.Dir, DumpDir), adjusted)); err != nil {
+	if err := r.runMyLoader(ctx, MyLoaderArgs(&r.job, defaultsFD, filepath.Join(r.Dir, DumpDir), adjusted)); err != nil {
 		return "", err
 	}
 	return r.finishRestore(ctx, notes)
@@ -415,7 +413,7 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 // runMyLoader runs MyLoader and explains a failure.
 func (r *Runner) runMyLoader(ctx context.Context, args []string) error {
 	logPath := filepath.Join(r.Dir, "restore.log")
-	code, err := r.tool(ctx, "myloader", args, logPath, nil)
+	code, err := r.tool(ctx, "myloader", args, r.destinationConf, logPath, nil)
 	if err != nil {
 		return err
 	}
@@ -493,10 +491,14 @@ func (r *Runner) verifyWith(ctx context.Context, th *throttle.Throttle) (string,
 	for _, t := range v.Tables {
 		rows += t.DestRows
 	}
-	if v.Level == "quick" {
-		return fmt.Sprintf("%d tables, %d rows, all objects present (quick: content not compared)", len(v.Tables), rows), nil
+	extras := ""
+	if x := v.Extras(); x != "" {
+		extras = "; only on the destination, left alone: " + x
 	}
-	return fmt.Sprintf("%d tables, %d rows, content identical (checksum), all objects present", len(v.Tables), rows), nil
+	if v.Level == "quick" {
+		return fmt.Sprintf("%d tables, %d rows, all objects present (quick: content not compared)%s", len(v.Tables), rows, extras), nil
+	}
+	return fmt.Sprintf("%d tables, %d rows, content identical (checksum), all objects present%s", len(v.Tables), rows, extras), nil
 }
 
 func (r *Runner) cleanup(context.Context) (string, error) {
@@ -510,10 +512,34 @@ func (r *Runner) cleanup(context.Context) (string, error) {
 	return "staged dump deleted", nil
 }
 
+// defaultsFD is how a tool opens the option file it inherits (tool): the
+// first extra file of a process is descriptor 3.
+const defaultsFD = "/proc/self/fd/3"
+
+// deletedFile returns an open file holding content, already deleted from the
+// disk. The system frees it when the last process using it ends, so passwords
+// aren't left behind even if the runner is killed.
+func deletedFile(dir, content string) (*os.File, error) {
+	f, err := os.CreateTemp(dir, ".conf-*") // mode 0600
+	if err != nil {
+		return nil, err
+	}
+	// Delete before writing: the password never has a name on the disk.
+	if err := os.Remove(f.Name()); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // tool runs an external program with its output in logPath and returns its
-// exit code. onStart, if set, is called with the started process and returns
+// exit code. The program reads conf, its option file, from defaultsFD. onStart, if set, is called with the started process and returns
 // a function called when it has ended.
-func (r *Runner) tool(ctx context.Context, name string, args []string, logPath string, onStart func(*os.Process) func()) (int, error) {
+func (r *Runner) tool(ctx context.Context, name string, args []string, conf, logPath string, onStart func(*os.Process) func()) (int, error) {
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
@@ -535,6 +561,12 @@ func (r *Runner) tool(ctx context.Context, name string, args []string, logPath s
 		defer runtime.UnlockOSThread()
 		dieWithParent(cmd)
 	}
+	cf, err := deletedFile(r.Dir, conf)
+	if err != nil {
+		return 0, fmt.Errorf("write the option file for %s: %w", name, err)
+	}
+	defer cf.Close()
+	cmd.ExtraFiles = []*os.File{cf}
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
@@ -635,11 +667,11 @@ func (r *Runner) save() {
 	}
 }
 
-func (r *Runner) defaultsPath(side string) string { return filepath.Join(r.Dir, side+".cnf") }
-
-func (r *Runner) removeDefaultsFiles() {
-	os.Remove(r.defaultsPath("source"))
-	os.Remove(r.defaultsPath("destination"))
+// removeOldConf deletes the option files with passwords that TugDB up to
+// v1.0.0-rc.2 left in the run folder when its runner was killed.
+func (r *Runner) removeOldConf() {
+	os.Remove(filepath.Join(r.Dir, "source.cnf"))
+	os.Remove(filepath.Join(r.Dir, "destination.cnf"))
 }
 
 func packetFor(n int64) int64 {

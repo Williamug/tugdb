@@ -196,7 +196,7 @@ func (r *Runner) resumeRestore(ctx context.Context, notes []string) (string, err
 		rows, _ := DumpRows(dump)
 		// What the previous attempt wrote is replaced, and MyLoader's own
 		// schema checksums are skipped: a partial load can't match them.
-		args := MyLoaderArgs(&r.job, r.defaultsPath("destination"), dump, true)
+		args := MyLoaderArgs(&r.job, defaultsFD, dump, true)
 		if !slices.Contains(args, "--drop-table=DROP") {
 			args = append(args, "--drop-table=DROP")
 		}

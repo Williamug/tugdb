@@ -77,12 +77,17 @@ type TableCheck struct {
 	Match       bool   `json:"match"`
 }
 
-// ObjectCheck compares the names of one kind of object.
+// ObjectCheck compares the names of one kind of object. It matches when the
+// destination has every object of the source; it may have others.
 type ObjectCheck struct {
 	Kind        string   `json:"kind"`
 	Source      []string `json:"source"`
 	Destination []string `json:"destination"`
 	Match       bool     `json:"match"`
+	// Missing are the source's objects the destination lacks. Extra are the
+	// destination's own, which a migration leaves alone.
+	Missing []string `json:"missing,omitempty"`
+	Extra   []string `json:"extra,omitempty"`
 	// Unverifiable explains why the source's list can't be trusted (the
 	// user may not see every object); such a check never passes.
 	Unverifiable string `json:"unverifiable,omitempty"`
@@ -178,7 +183,8 @@ func compareObjects(ctx context.Context, src, dst Side, r *Result) (srcTables, d
 		if err != nil {
 			return nil, nil, fmt.Errorf("list destination %s: %w", o.kind, err)
 		}
-		oc := ObjectCheck{Kind: o.kind, Source: a, Destination: b, Match: slices.Equal(a, b)}
+		oc := ObjectCheck{Kind: o.kind, Source: a, Destination: b, Missing: without(a, b), Extra: without(b, a)}
+		oc.Match = len(oc.Missing) == 0
 		if o.kind == "procedures" || o.kind == "functions" {
 			if !canSeeRoutines(ctx, src) {
 				oc.Match = false
@@ -198,6 +204,41 @@ func compareObjects(ctx context.Context, src, dst Side, r *Result) (srcTables, d
 	r.Objects = append(r.Objects, oc)
 	r.Passed = r.Passed && oc.Match
 	return srcTables, dstTables, nil
+}
+
+// without returns the names in a that are not in b.
+func without(a, b []string) []string {
+	var out []string
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Extras describes what the destination has beyond the source, or is empty.
+func (r *Result) Extras() string {
+	var parts []string
+	for _, o := range r.Objects {
+		if len(o.Extra) > 0 {
+			parts = append(parts, o.Kind+" "+strings.Join(o.Extra, ", "))
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Problem describes why a kind of object does not match, or is empty.
+func (o ObjectCheck) Problem() string {
+	switch {
+	case o.Unverifiable != "":
+		return fmt.Sprintf("%s: %s", o.Kind, o.Unverifiable)
+	case len(o.Missing) > 0:
+		return fmt.Sprintf("%s missing on the destination: %s", o.Kind, strings.Join(o.Missing, ", "))
+	case !o.Match:
+		return fmt.Sprintf("%s differ (source %v, destination %v)", o.Kind, o.Source, o.Destination)
+	}
+	return ""
 }
 
 // compareObjectModes compares the sql_mode of each trigger, routine and
@@ -279,17 +320,40 @@ func NormalizeSQLMode(mode string) string {
 }
 
 // checkDefiners: objects whose owner does not exist fail at runtime even
-// though the data is identical (F6).
+// though the data is identical (F6). The destination's own objects, which are
+// not on the source, are not checked.
 func checkDefiners(ctx context.Context, dst Side, r *Result) error {
 	db := dst.Database
-	definers, err := list(ctx, dst.DB, `
-		SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ?
-		UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`, db, db, db, db)
+	rows, err := dst.DB.QueryContext(ctx, `
+		SELECT 'views', TABLE_NAME, DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?
+		UNION SELECT 'triggers', TRIGGER_NAME, DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?
+		UNION SELECT CONCAT(LOWER(ROUTINE_TYPE), 's'), ROUTINE_NAME, DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ?
+		UNION SELECT 'events', EVENT_NAME, DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`, db, db, db, db)
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
+	extra := map[string]bool{}
+	for _, o := range r.Objects {
+		for _, name := range o.Extra {
+			extra[o.Kind+" "+name] = true
+		}
+	}
+	var definers []string
+	for rows.Next() {
+		var kind, name, definer string
+		if err := rows.Scan(&kind, &name, &definer); err != nil {
+			return err
+		}
+		if !extra[kind+" "+name] {
+			definers = append(definers, definer)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	slices.Sort(definers)
+	definers = slices.Compact(definers)
 	// Reading mysql.user needs a privilege many users lack; then owners can't be checked.
 	accounts, err := list(ctx, dst.DB, "SELECT CONCAT(User, '@', Host) FROM mysql.user")
 	if err != nil {
@@ -308,11 +372,8 @@ func checkDefiners(ctx context.Context, dst Side, r *Result) error {
 func (r *Result) Describe() string {
 	var parts []string
 	for _, o := range r.Objects {
-		switch {
-		case o.Unverifiable != "":
-			parts = append(parts, fmt.Sprintf("%s: %s", o.Kind, o.Unverifiable))
-		case !o.Match:
-			parts = append(parts, fmt.Sprintf("%s differ (source %v, destination %v)", o.Kind, o.Source, o.Destination))
+		if p := o.Problem(); p != "" {
+			parts = append(parts, p)
 		}
 	}
 	for _, t := range r.Tables {

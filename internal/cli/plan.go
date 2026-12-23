@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/williamug/tugdb/internal/database"
+	"github.com/williamug/tugdb/internal/database/mysql"
 	"github.com/williamug/tugdb/internal/engines"
 	"github.com/williamug/tugdb/internal/planner"
 )
@@ -33,13 +34,13 @@ Exit code 2 means the plan has blockers.`,
 				return fmt.Errorf("source and destination are the same connection")
 			}
 
-			src, dst, err := e.inspectPair(ctx, args[0], args[1])
+			src, dst, same, err := e.inspectPair(ctx, args[0], args[1])
 			if err != nil {
 				return err
 			}
 
 			in := e.planInput(ctx, args[0], src, dst)
-			in.ConvertCollations = convert
+			in.ConvertCollations, in.SameDatabase = convert, same
 			a := planner.Assess(in)
 
 			if e.json {
@@ -94,8 +95,18 @@ func (e *env) planInput(ctx context.Context, srcName string, src, dst *database.
 	return in
 }
 
-// inspectPair inspects two connections in parallel.
-func (e *env) inspectPair(ctx context.Context, srcName, dstName string) (src, dst *database.Inventory, err error) {
+// inspectPair inspects two connections in parallel, and reports whether they
+// lead to the same database.
+func (e *env) inspectPair(ctx context.Context, srcName, dstName string) (src, dst *database.Inventory, same bool, err error) {
+	var conns [2]*mysql.Conn
+	var invs [2]*database.Inventory
+	defer func() {
+		for _, c := range conns {
+			if c != nil {
+				c.Close()
+			}
+		}
+	}()
 	g, gctx := errgroup.WithContext(ctx)
 	for i, name := range []string{srcName, dstName} {
 		g.Go(func() error {
@@ -103,20 +114,20 @@ func (e *env) inspectPair(ctx context.Context, srcName, dstName string) (src, ds
 			if err != nil {
 				return err
 			}
-			defer conn.Close()
-			inv, err := conn.Inspect(gctx)
-			if err != nil {
+			conns[i] = conn
+			if invs[i], err = conn.Inspect(gctx); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
-			}
-			if i == 0 {
-				src = inv
-			} else {
-				dst = inv
 			}
 			return nil
 		})
 	}
-	return src, dst, g.Wait()
+	if err := g.Wait(); err != nil {
+		return nil, nil, false, err
+	}
+	if same, err = mysql.SameDatabase(ctx, conns[0], conns[1]); err != nil {
+		return nil, nil, false, fmt.Errorf("check that source and destination are different databases: %w", err)
+	}
+	return invs[0], invs[1], same, nil
 }
 
 func renderAssessment(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment) {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -106,6 +107,41 @@ func TestInspect(t *testing.T) {
 			}
 			if want := trusted == "1"; inv.Binlog.TrustFunctionCreators != want {
 				t.Errorf("trust function creators = %v, server says %s", inv.Binlog.TrustFunctionCreators, trusted)
+			}
+
+			// Every collation in use must be among those the server supports
+			// (MariaDB lists its uca1400 ones without the character set).
+			if _, err := conn.DB.ExecContext(ctx, "CREATE TABLE it_shop.default_collation (c VARCHAR(5) CHARACTER SET utf8mb4)"); err != nil {
+				t.Fatal(err)
+			}
+			if inv, err = conn.Inspect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, used := range inv.CollationsUsed {
+				if !slices.Contains(inv.CollationsSupported, used) {
+					t.Errorf("%s is used but not listed as supported", used)
+				}
+			}
+			if inv.CurrentUser == "" {
+				t.Error("current user unknown")
+			}
+
+			// A second connection to the same database is recognised; another
+			// database on the same server is a different one.
+			twin, err := Open(ctx, c, Secrets{Password: envOr("TUGDB_IT_PASSWORD", "secret")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer twin.Close()
+			if same, err := SameDatabase(ctx, conn, twin); err != nil || !same {
+				t.Errorf("same database not recognised: %v, %v", same, err)
+			}
+			if same, err := sameIdentity(ctx, conn, twin); err != nil || !same {
+				t.Errorf("same server not recognised by identity: %v, %v", same, err)
+			}
+			twin.Database = "it_other"
+			if same, err := SameDatabase(ctx, conn, twin); err != nil || same {
+				t.Errorf("another database taken for the same: %v, %v", same, err)
 			}
 
 			// A destination database that does not exist yet must still be inspectable.

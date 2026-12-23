@@ -25,7 +25,6 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 |---|---|---|
 | `job.json` | What to do: endpoints (no passwords), lock mode, definer mode, overwrite, workers, throttle limit (`max_load`), source table list | Kept |
 | `secrets.json` | The two database passwords | Deleted by the runner as soon as it has read them |
-| `source.cnf`, `destination.cnf` | MySQL option files for MyDumper/MyLoader, mode `0600` | Deleted when the run ends, even on failure |
 | `state.json` | Status, stages, warnings, verification result; written atomically | Kept |
 | `runner.log` | The runner's log (never contains passwords) | Kept |
 | `extract.log`, `restore.log` | MyDumper's and MyLoader's own output | Kept |
@@ -37,6 +36,8 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 Passwords never appear on a command line (`ps` shows every user's arguments) and never in a log.
 
 The runner is started with `setsid nohup … &`, so it survives the SSH session closing. `tug status` reads `state.json`, and if it says "running" but the process is gone, reports it as failed.
+
+**Passwords are never left on the server.** `secrets.json` is deleted as soon as the runner has read it. MyDumper and MyLoader read theirs from an option file that is deleted before anything is written to it, and passed to them open (`/proc/self/fd/3`): the system frees it when they end, even if everything is killed.
 
 ## Throttling
 

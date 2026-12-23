@@ -74,6 +74,8 @@ type Input struct {
 	// ConvertCollations: the user agreed to convert collations the destination
 	// lacks to their closest equivalent (--convert-collations, F28).
 	ConvertCollations bool
+	// SameDatabase: both connections lead to one database on one server.
+	SameDatabase bool
 }
 
 // Assess runs every rule and picks a strategy.
@@ -299,6 +301,12 @@ func objectCount(triggers, functions int) string {
 
 func checkDestinationState(in Input, a *Assessment) {
 	d := in.Destination
+	if in.SameDatabase {
+		a.add(Blocker, "destination.same_database",
+			fmt.Sprintf("Source and destination are the same database (%q on the same server) under two connection names. Migrating would replace the source's own tables.", d.Database),
+			"Point the destination at another server or another database name.")
+		return
+	}
 	if d.ReadOnly {
 		a.add(Blocker, "destination.read_only", "Destination server is read_only.", "Disable read_only, or point at the primary.")
 	}
@@ -392,38 +400,52 @@ func checkCDCReadiness(in Input, a *Assessment) {
 	}
 }
 
-// checkDefiners catches objects owned by accounts missing on the destination (F6).
-// Restoring them fails unless the restore user may create objects for other
-// accounts (SUPER, SET_USER_ID on MySQL 8, SET USER on MariaDB 10.5+), and even
-// then they fail at runtime with "the user specified as a definer does not exist".
+// checkDefiners catches objects owned by accounts other than the destination
+// user (F6). Creating them needs a privilege of its own (SET_USER_ID or
+// SET_ANY_DEFINER on MySQL 8, SET USER on MariaDB, or SUPER); without it the
+// restore fails with ERROR 1227. With it, they are created even if the account
+// doesn't exist, and then fail at runtime.
 func checkDefiners(in Input, a *Assessment) {
 	s, d := in.Source, in.Destination
-	if len(s.Definers) == 0 {
-		return
-	}
-	if d.Accounts == nil {
-		a.add(Info, "objects.definer_unknown",
-			fmt.Sprintf("Views, triggers or routines are owned by %s; the destination user cannot list accounts, so their presence there was not checked.", strings.Join(s.Definers, ", ")), "")
-		return
-	}
-	var missing []string
+	var owners, missing []string
 	for _, def := range s.Definers {
+		if def == d.CurrentUser {
+			continue
+		}
+		owners = append(owners, def)
 		if !slices.Contains(d.Accounts, def) {
 			missing = append(missing, def)
 		}
 	}
-	if len(missing) == 0 {
+	if len(owners) == 0 {
 		return
 	}
-	canSetDefiner := d.HasPrivilege("SUPER") || d.HasPrivilege("SET_USER_ID") || d.HasPrivilege("SET USER")
-	msg := fmt.Sprintf("Views, triggers or routines are owned by account(s) that do not exist on the destination: %s.", strings.Join(missing, ", "))
-	if !canSetDefiner {
-		msg += " The destination user also cannot create objects for other accounts, so restoring them will fail."
-	} else {
-		msg += " They would be created, but fail at runtime with \"the user specified as a definer does not exist\"."
+	const reown = "When migrating, pass --definers reown (the destination user owns them; recommended)"
+	canSetDefiner := slices.ContainsFunc([]string{"SET_USER_ID", "SET_ANY_DEFINER", "SET USER"}, d.HasPrivilege)
+	// SUPER includes it, except on MariaDB 11 (lab: enough on 10.6, not on 11.4).
+	if d.HasPrivilege("SUPER") && !(d.Flavor == database.FlavorMariaDB && d.Version.Major >= 11) {
+		canSetDefiner = true
 	}
-	a.add(Warning, "objects.definer_missing", msg,
-		"When migrating, pass --definers reown (the restore user owns them; recommended) or create the account(s) on the destination and pass --definers keep.")
+	switch {
+	case !canSetDefiner && !d.PrivilegesIncomplete:
+		a.add(Warning, "objects.definer_denied",
+			fmt.Sprintf("Views, triggers or routines are owned by %s. The destination user may not create objects for other accounts, so restoring them with their owners would fail (ERROR 1227).", strings.Join(owners, ", ")),
+			reown+". Keeping the owners needs a destination user with SET USER (MariaDB) or SET_USER_ID / SET_ANY_DEFINER (MySQL 8).")
+	case !canSetDefiner || d.Accounts == nil:
+		msg := fmt.Sprintf("Views, triggers or routines are owned by %s.", strings.Join(owners, ", "))
+		if !canSetDefiner {
+			msg += " Whether the destination user may create objects for other accounts depends on its role."
+		}
+		if d.Accounts == nil {
+			msg += " The destination user can't list accounts, so whether they exist there is unknown; objects whose owner is missing fail when used."
+		}
+		a.add(Warning, "objects.definer_unknown", msg,
+			reown+", or make sure the account(s) exist on the destination and pass --definers keep.")
+	case len(missing) > 0:
+		a.add(Warning, "objects.definer_missing",
+			fmt.Sprintf("Views, triggers or routines are owned by account(s) that do not exist on the destination: %s. They would be created, but fail at runtime with \"the user specified as a definer does not exist\".", strings.Join(missing, ", ")),
+			reown+" or create the account(s) on the destination and pass --definers keep.")
+	}
 }
 
 // checkPacketSize catches rows that may exceed the destination's max_allowed_packet (F7).

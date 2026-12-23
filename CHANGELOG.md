@@ -13,6 +13,14 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### Safer choices before a migration, and no passwords left behind
+
+- **`plan` said feasible, then the restore failed on object owners (F6).** An ordinary destination user can't create objects for other accounts (ERROR 1227). `plan` now says so, and `migrate` asks for `--definers reown`. Measured: on MariaDB 11.4, SUPER doesn't include that right any more; on 10.6 it does.
+- **MariaDB 11.4's default collation was reported as unsupported.** MariaDB lists `utf8mb4_uca1400_ai_ci` without its character set; the full names are now read too.
+- **One database under two connection names** could be copied onto itself with `--overwrite`, which replaced the source's tables. `plan` blocks it, and the runner checks again from the server. A `localhost` connection without SSH is refused, because it means another machine there.
+- **`--overwrite` failed whenever the destination had a table of its own.** Such tables and objects are left alone, listed, and no longer fail verification or `tug verify`.
+- **A killed runner left two files with passwords.** The tools now read them from a file that is already deleted.
+
 ## v1.0.0-rc.2 (2026-12-22)
 
 The second release candidate. `plan` now catches failure F31, which writing the real-migration guide uncovered. There's also CI on every pull request, the guide itself, and a clearer install-script message. [Release notes](docs/releases/v1.0.0-rc.2.md).

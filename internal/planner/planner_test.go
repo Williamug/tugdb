@@ -157,21 +157,49 @@ func TestMissingLocalToolsDoNotBlock(t *testing.T) {
 	}
 }
 
-func TestDefinerMissingOnDestination(t *testing.T) {
-	src, dst := baseSource(), baseDest()
-	src.Definers = []string{"acct_olddev@localhost"}
-	dst.Accounts = []string{"root@%", "restorer@%"}
-	dst.Privileges = []string{"SELECT", "INSERT", "CREATE", "ALTER", "INDEX", "CREATE VIEW", "TRIGGER", "CREATE ROUTINE", "REFERENCES"}
-	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	f := hasCode(a, "objects.definer_missing")
-	if f == nil || f.Severity != Warning {
-		t.Fatalf("expected definer warning, got %+v", a.Findings)
+func TestDefiners(t *testing.T) {
+	const owner = "acct_olddev@localhost"
+	ordinary := []string{"SELECT", "INSERT", "CREATE", "ALTER", "INDEX", "CREATE VIEW", "TRIGGER", "CREATE ROUTINE", "REFERENCES"}
+	with := func(p ...string) []string { return append(p, ordinary...) }
+	for _, c := range []struct {
+		name  string
+		setup func(d *database.Inventory)
+		want  string // the one definer finding, or ""
+	}{
+		{"ordinary user who can't list accounts", func(d *database.Inventory) { d.Privileges = ordinary }, "objects.definer_denied"},
+		{"ordinary user, the account exists", func(d *database.Inventory) { d.Privileges, d.Accounts = ordinary, []string{owner} }, "objects.definer_denied"},
+		{"a role may grant it", func(d *database.Inventory) { d.Privileges, d.PrivilegesIncomplete = ordinary, true }, "objects.definer_unknown"},
+		{"may set owners, can't list accounts", func(d *database.Inventory) { d.Privileges = with("SET_ANY_DEFINER") }, "objects.definer_unknown"},
+		{"may set owners, account missing", func(d *database.Inventory) { d.Privileges, d.Accounts = with("SUPER"), []string{"root@%"} }, "objects.definer_missing"},
+		{"may set owners, account exists", func(d *database.Inventory) { d.Privileges, d.Accounts = with("SUPER"), []string{owner} }, ""},
+		{"the owner is the destination user", func(d *database.Inventory) { d.Privileges, d.CurrentUser = ordinary, owner }, ""},
+		{"SUPER is not enough on MariaDB 11", func(d *database.Inventory) {
+			d.Privileges, d.Accounts, d.Flavor, d.Version = with("SUPER"), []string{owner}, database.FlavorMariaDB, database.ParseVersion("11.4.14")
+		}, "objects.definer_denied"},
+		{"SUPER is enough on MariaDB 10.6", func(d *database.Inventory) {
+			d.Privileges, d.Accounts, d.Flavor, d.Version = with("SUPER"), []string{owner}, database.FlavorMariaDB, database.ParseVersion("10.6.28")
+		}, ""},
+	} {
+		src, dst := baseSource(), baseDest()
+		src.Definers = []string{owner}
+		c.setup(dst)
+		a := Assess(Input{Source: src, Destination: dst})
+		for _, code := range []string{"objects.definer_denied", "objects.definer_unknown", "objects.definer_missing"} {
+			f := hasCode(a, code)
+			if (f != nil) != (code == c.want) {
+				t.Errorf("%s: %s = %+v, want %q", c.name, code, f, c.want)
+			}
+			if f != nil && f.Severity != Warning {
+				t.Errorf("%s: %s is %s", c.name, code, f.Severity)
+			}
+		}
 	}
+}
 
-	dst.Accounts = append(dst.Accounts, "acct_olddev@localhost")
-	a = Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
-	if hasCode(a, "objects.definer_missing") != nil {
-		t.Error("no warning expected once the account exists")
+func TestSameDatabaseIsBlocked(t *testing.T) {
+	a := Assess(Input{Source: baseSource(), Destination: baseDest(), SameDatabase: true})
+	if f := hasCode(a, "destination.same_database"); f == nil || f.Severity != Blocker || a.Feasible {
+		t.Fatalf("not blocked: %+v", a.Findings)
 	}
 }
 

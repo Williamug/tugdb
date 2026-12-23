@@ -163,7 +163,7 @@ tug plan old new
 - **Blockers** must be fixed first: each one comes with a hint (→). The [troubleshooting](../troubleshooting.md) page lists the messages and their fixes.
 - **Warnings** are risks to understand. On shared hosting expect some of these:
   - *non-InnoDB tables* or *no RELOAD privilege*: no consistent snapshot, so stop the site's writes before the final copy (step 7);
-  - *owned by accounts that do not exist on the destination*: pass `--definers reown` to `migrate`;
+  - *owned by …* (views, triggers or routines with another owner; an ordinary destination user always gets this): pass `--definers reown` to `migrate`;
   - *FLOAT columns*: copied to 6 significant digits, as by every dump tool;
   - *tables without a key*: copied whole.
 - **Notes** are context, such as how busy the source is.
