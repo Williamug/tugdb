@@ -28,7 +28,7 @@ colima start --cpu 4 --memory 6 --disk 60   # after a reboot: just `colima start
 Then, in the TugDB folder:
 
 ```bash
-cd ~/sites/dbshift
+cd ~/sites/tugdb
 make lab-up        # starts the pretend servers (first time: ~5 min, downloads ~2 GB)
 make lab-seed      # fills the cPanel database with awkward test data
 make lab-connect   # builds tug and registers three connections: cpanel, vps-mariadb, vps-mysql
@@ -492,7 +492,7 @@ Throttle     work on the source pauses while it runs more than 10 queries (now: 
 …
 [2/5] extract   …
       extract paused: the source is busy (40 queries running; limit 10)
-      resumed: the source is quieter
+      resumed
 [2/5] extract   ✓  …  683.0 KiB staged, 9723 rows, matches source counts; paused 1× for 20s while the source was busy (up to 40 queries running; limit 10)
 ```
 

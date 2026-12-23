@@ -1,9 +1,9 @@
-# DBShift
+# TugDB
 ## Product Concept, Product Requirements & Technical Architecture Document
 
 **Document Version:** 1.0  
 **Status:** Proposed – Pre-development  
-**Product Name:** DBShift (Working Name)  
+**Product Name:** TugDB  
 **Product Category:** Database Migration & Mobility Platform  
 **Initial Database Support:** MySQL and MariaDB  
 **Primary Interface:** CLI  
@@ -18,7 +18,7 @@
 
 ## 1. Executive Summary
 
-DBShift is a database migration and mobility platform designed to simplify the process of transferring databases between different hosting environments, infrastructure providers and database servers.
+TugDB is a database migration and mobility platform designed to simplify the process of transferring databases between different hosting environments, infrastructure providers and database servers.
 
 Database migration is a common but often stressful responsibility for software developers and system administrators, particularly when dealing with large production databases.
 
@@ -26,9 +26,9 @@ Moving a database from one environment to another often involves exporting SQL f
 
 For large databases, this process can consume considerable time, disk space and network resources. It can also introduce application downtime and the risk of incomplete or inconsistent data transfers.
 
-DBShift aims to eliminate much of this complexity through an intelligent migration engine that coordinates database extraction, compression, parallel processing, direct server-to-server transfer, restoration, verification and, where supported, incremental synchronization.
+TugDB aims to eliminate much of this complexity through an intelligent migration engine that coordinates database extraction, compression, parallel processing, direct server-to-server transfer, restoration, verification and, where supported, incremental synchronization.
 
-Rather than reinventing established database backup and replication technologies, DBShift will integrate proven open-source engines and build a unified orchestration layer around them.
+Rather than reinventing established database backup and replication technologies, TugDB will integrate proven open-source engines and build a unified orchestration layer around them.
 
 The product will initially focus on MySQL and MariaDB, supporting migrations between:
 
@@ -113,7 +113,7 @@ Make database migration accessible, predictable and reliable by combining establ
 
 ## 5. Product Objectives
 
-DBShift should:
+TugDB should:
 
 1. Reduce the manual effort involved in database migrations.
 2. Minimize unnecessary intermediate file storage.
@@ -128,7 +128,7 @@ DBShift should:
 
 ## 6. Product Positioning
 
-DBShift is not primarily a database backup application.
+TugDB is not primarily a database backup application.
 
 It is a database migration orchestration platform.
 
@@ -140,7 +140,7 @@ Its primary responsibility is coordinating the complete migration lifecycle, inc
 
 ### Differentiation
 
-DBShift should distinguish itself through:
+TugDB should distinguish itself through:
 
 - CLI-first developer experience.
 - Hosting-environment awareness.
@@ -275,7 +275,7 @@ Requirements:
 
 ### FR-02: Environment Inspection
 
-DBShift must inspect both environments before migration.
+TugDB must inspect both environments before migration.
 
 Source inspection should identify:
 
@@ -309,7 +309,7 @@ Destination inspection should identify:
 
 ### FR-03: Migration Strategy Selection
 
-DBShift must recommend an appropriate migration strategy based on infrastructure capabilities.
+TugDB must recommend an appropriate migration strategy based on infrastructure capabilities.
 
 Supported strategies:
 
@@ -335,7 +335,7 @@ The strategy selector must explain why a particular strategy is recommended.
 
 ### FR-04: Migration Estimation
 
-Before execution, DBShift must provide an estimated migration plan.
+Before execution, TugDB must provide an estimated migration plan.
 
 The estimate should consider:
 
@@ -367,7 +367,7 @@ Requirements:
 
 ### FR-06: Compression and Streaming
 
-DBShift must support streaming extracted data directly to the transfer layer.
+TugDB must support streaming extracted data directly to the transfer layer.
 
 The pipeline should support:
 
@@ -385,7 +385,7 @@ Other formats may be supported depending on the underlying engine.
 
 ### FR-07: Direct Server-to-Server Transfer
 
-DBShift should avoid requiring the developer's local machine to act as an intermediate storage location.
+TugDB should avoid requiring the developer's local machine to act as an intermediate storage location.
 
 Supported transfer mechanisms:
 
@@ -410,7 +410,7 @@ The system must track:
 - Restoration status.
 - Verification status.
 
-When a migration is interrupted, DBShift should resume from successfully completed work.
+When a migration is interrupted, TugDB should resume from successfully completed work.
 
 It must not assume that a partially written destination chunk is complete.
 
@@ -434,7 +434,7 @@ Object restoration order must account for database dependencies.
 
 ### FR-10: Migration Verification
 
-DBShift must provide multiple verification levels.
+TugDB must provide multiple verification levels.
 
 **Level 1: Structural Verification**
 
@@ -490,7 +490,7 @@ Reports should be available in terminal output and JSON format.
 
 ### FR-12: Migration Safety
 
-Before starting a production migration, DBShift must:
+Before starting a production migration, TugDB must:
 
 - Warn about existing destination data.
 - Detect potential overwrites.
@@ -501,7 +501,7 @@ Before starting a production migration, DBShift must:
 - Recommend a source backup.
 - Require explicit confirmation for destructive operations.
 
-DBShift must never silently overwrite a production database.
+TugDB must never silently overwrite a production database.
 
 ---
 
@@ -528,7 +528,7 @@ The system will contain the following major components:
 
 ### 12.1 CLI Application
 
-The primary interface through which developers interact with DBShift.
+The primary interface through which developers interact with TugDB.
 
 Responsibilities:
 
@@ -590,7 +590,7 @@ Initial integrations:
 
 The engine adapter layer should abstract the differences between these utilities.
 
-DBShift must detect available binaries and supported versions before selecting an engine.
+TugDB must detect available binaries and supported versions before selecting an engine.
 
 ### 12.5 Transfer Manager
 
@@ -633,7 +633,7 @@ The dashboard must not be a prerequisite for executing migrations.
 
 ```mermaid
 flowchart TD
-    A[Developer] --> B[DBShift CLI]
+    A[Developer] --> B[TugDB CLI]
     A --> C[Web Dashboard]
 
     B --> D[Migration Orchestrator]
@@ -697,7 +697,7 @@ flowchart TD
 
 ## 15. Engine Integration Strategy
 
-DBShift should implement a pluggable engine architecture.
+TugDB should implement a pluggable engine architecture.
 
 It should not assume that all migrations can use the same underlying technology.
 
@@ -724,7 +724,7 @@ Recommended use:
 - VPS to VPS where physical backup is unavailable.
 - Migrations requiring selective database restoration.
 
-DBShift should invoke and supervise these utilities through an adapter rather than immediately reimplementing their internal extraction and restoration logic.
+TugDB should invoke and supervise these utilities through an adapter rather than immediately reimplementing their internal extraction and restoration logic.
 
 Official documentation:
 
@@ -816,7 +816,7 @@ For example:
 
 These utilities may be slower than parallel alternatives, but they are useful when the preferred engine is unavailable.
 
-DBShift must explicitly communicate when it falls back to a slower strategy.
+TugDB must explicitly communicate when it falls back to a slower strategy.
 
 ## 16. Engine Selection Matrix
 
@@ -899,7 +899,7 @@ Generate the migration report and prepare the application for cutover.
 
 ## 18. Chunk Management
 
-Chunk management is one of DBShift's most important internal subsystems.
+Chunk management is one of TugDB's most important internal subsystems.
 
 Each chunk should have:
 
@@ -968,7 +968,7 @@ limits:
 
 These values are illustrative configuration settings, not universal recommended defaults.
 
-DBShift should consider:
+TugDB should consider:
 
 - Available CPU.
 - Available memory.
@@ -993,7 +993,7 @@ However, databases may contain:
 - Events and routines.
 - External writes.
 
-DBShift must identify these conditions and explain their implications.
+TugDB must identify these conditions and explain their implications.
 
 A consistent snapshot is not automatically equivalent to a fully consistent migration of every possible database object.
 
@@ -1211,7 +1211,7 @@ Security must be designed into the system from the beginning.
 
 ### Least Privilege
 
-DBShift should request only the permissions needed for the selected operation.
+TugDB should request only the permissions needed for the selected operation.
 
 It should not require database root credentials for every migration.
 
@@ -1257,7 +1257,7 @@ A database transfer is not complete merely because the destination has received 
 
 The application must eventually start using the destination database.
 
-DBShift should support three cutover approaches.
+TugDB should support three cutover approaches.
 
 ### Approach A: Offline Migration
 
@@ -1304,7 +1304,7 @@ After cutover, the destination becomes authoritative.
 
 If new writes occur on the destination, switching back to the source without reverse synchronization can lose those writes.
 
-DBShift must therefore provide a cutover state machine and explicit rollback warnings.
+TugDB must therefore provide a cutover state machine and explicit rollback warnings.
 
 It must never imply that rollback is safe simply because the old server is still running.
 
@@ -1377,7 +1377,7 @@ Deliverables:
 - Environment inspector.
 - Migration plan generator.
 
-**Exit criteria:** DBShift can connect to two database environments and produce a valid migration assessment without moving data.
+**Exit criteria:** TugDB can connect to two database environments and produce a valid migration assessment without moving data.
 
 ### Phase 2: Logical Migration Engine
 
@@ -1499,7 +1499,7 @@ Deliverables:
 
 ### Phase 7: PostgreSQL and Future Expansion
 
-**Objective:** Expand DBShift into a multi-engine database mobility platform.
+**Objective:** Expand TugDB into a multi-engine database mobility platform.
 
 Tasks:
 
@@ -1671,35 +1671,35 @@ The migration execution environment will initially prioritize Linux.
 ### Environment Management
 
 ```bash
-dbshift connection add source
-dbshift connection add destination
+tugdb connection add source
+tugdb connection add destination
 
-dbshift connection list
-dbshift connection test source
-dbshift connection inspect source
+tugdb connection list
+tugdb connection test source
+tugdb connection inspect source
 ```
 
 ### Migration Assessment
 
 ```bash
-dbshift inspect source
-dbshift inspect destination
+tugdb inspect source
+tugdb inspect destination
 
-dbshift plan source destination
+tugdb plan source destination
 
-dbshift estimate source destination
+tugdb estimate source destination
 ```
 
 ### Migration Execution
 
 ```bash
-dbshift migrate source destination
+tugdb migrate source destination
 ```
 
 ### Advanced Configuration
 
 ```bash
-dbshift migrate source destination \
+tugdb migrate source destination \
   --strategy logical \
   --workers 4 \
   --compression zstd \
@@ -1709,30 +1709,30 @@ dbshift migrate source destination \
 ### Monitoring
 
 ```bash
-dbshift status
-dbshift status migration-123
-dbshift logs migration-123
-dbshift progress migration-123
+tugdb status
+tugdb status migration-123
+tugdb logs migration-123
+tugdb progress migration-123
 ```
 
 ### Verification
 
 ```bash
-dbshift verify migration-123
+tugdb verify migration-123
 ```
 
 ### Recovery
 
 ```bash
-dbshift resume migration-123
-dbshift retry migration-123
+tugdb resume migration-123
+tugdb retry migration-123
 ```
 
 ### Reporting
 
 ```bash
-dbshift report migration-123
-dbshift report migration-123 --format json
+tugdb report migration-123
+tugdb report migration-123 --format json
 ```
 
 These commands are proposed interfaces and should be finalized during CLI design.
@@ -1740,9 +1740,9 @@ These commands are proposed interfaces and should be finalized during CLI design
 ## 34. Example User Experience
 
 ```text
-$ dbshift migrate production hetzner
+$ tugdb migrate production hetzner
 
-DBShift Database Migration Engine
+TugDB Database Migration Engine
 
 Inspecting source...
   Database: production_db
@@ -1880,10 +1880,10 @@ Mitigation: Build a capability-based architecture with different execution modes
 ## 38. Go Project Structure
 
 ```text
-dbshift/
+tugdb/
 │
 ├── cmd/
-│   └── dbshift/
+│   └── tugdb/
 │       └── main.go
 │
 ├── internal/
@@ -2043,9 +2043,9 @@ The following decisions are recommended for the initial development:
 
 ## 43. Definition of a Successful MVP
 
-The first production-ready DBShift release should allow a developer to:
+The first production-ready TugDB release should allow a developer to:
 
-1. Install DBShift.
+1. Install TugDB.
 2. Register a source database.
 3. Register a destination database.
 4. Inspect both environments.
@@ -2058,11 +2058,11 @@ The first production-ready DBShift release should allow a developer to:
 11. Verify the destination.
 12. Generate a migration report.
 
-If DBShift can perform these operations reliably across common MySQL/MariaDB hosting environments, it will have delivered a meaningful first product.
+If TugDB can perform these operations reliably across common MySQL/MariaDB hosting environments, it will have delivered a meaningful first product.
 
 ## 44. Long-Term Vision
 
-DBShift should eventually become more than a database transfer utility.
+TugDB should eventually become more than a database transfer utility.
 
 It can evolve into a platform for database mobility and infrastructure transitions.
 
@@ -2143,7 +2143,7 @@ The results of these experiments should inform the final engineering implementat
 
 # FINAL PRODUCT STATEMENT
 
-**DBShift is a developer-focused database migration platform that intelligently orchestrates existing database technologies to move, synchronize and verify databases across different hosting environments.**
+**TugDB is a developer-focused database migration platform that intelligently orchestrates existing database technologies to move, synchronize and verify databases across different hosting environments.**
 
 Its value is not simply in transferring data faster.
 

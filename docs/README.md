@@ -25,7 +25,7 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 | Build and publish a release | [Releasing](guides/releasing.md) |
 | See what has been built so far, step by step | [Changelog](../CHANGELOG.md) |
 | Understand why things are the way they are | [Decision records](#decisions) |
-| Read the original product spec | [Product spec](dbshift.md) (written under the earlier name DBShift) |
+| Read the original product spec | [Product spec](tugdb.md) |
 
 ## Decisions
 
