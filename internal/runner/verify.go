@@ -23,8 +23,9 @@ func endpointConn(name string, e Endpoint) *connection.Connection {
 
 // RunVerify compares the destination with the source after a restore, at
 // the job's verification level (checksum unless --verify quick). wait is
-// called before each table (the throttle, F16).
-func RunVerify(ctx context.Context, j *Job, sec Secrets, wait func(context.Context) error) (*Verify, error) {
+// called before each table (the throttle, F16); changed tells whether the
+// source modified a table since the copy began.
+func RunVerify(ctx context.Context, j *Job, sec Secrets, wait func(context.Context) error, changed func(context.Context, string) (bool, error)) (*Verify, error) {
 	src, err := mysql.Open(ctx, endpointConn("source", j.Source), mysql.Secrets{Password: sec.SourcePassword})
 	if err != nil {
 		return nil, fmt.Errorf("connect to source: %w", err)
@@ -38,7 +39,7 @@ func RunVerify(ctx context.Context, j *Job, sec Secrets, wait func(context.Conte
 	return verify.Compare(ctx,
 		verify.Side{DB: src.DB, Database: j.Source.Database},
 		verify.Side{DB: dst.DB, Database: j.Destination.Database},
-		verify.Options{Level: j.VerifyLevel, Workers: j.Workers, Wait: wait})
+		verify.Options{Level: j.VerifyLevel, Workers: j.Workers, Wait: wait, SourceChanged: changed})
 }
 
 // SourceCounts returns exact row counts for every table on the source. wait

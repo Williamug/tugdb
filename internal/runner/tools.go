@@ -302,23 +302,31 @@ func DumpMaxStatement(dir string) (int64, bool) {
 
 // CompareDumpRows checks that the dump holds exactly the source's rows. A
 // stopped MyDumper still writes metadata and exits cleanly, so this is the
-// evidence that the dump is complete (F20).
-func CompareDumpRows(dump, source map[string]int64) error {
+// evidence that the dump is complete (F20). differ lists the tables with
+// another number of rows, if that is all that is wrong.
+func CompareDumpRows(dump, source map[string]int64) (differ []string, err error) {
 	var bad []string
+	missing := false
 	for t, want := range source {
 		got, ok := dump[t]
 		switch {
 		case !ok:
+			missing = true
 			bad = append(bad, fmt.Sprintf("%s: not in dump metadata", t))
 		case got != want:
+			differ = append(differ, t)
 			bad = append(bad, fmt.Sprintf("%s: %d rows in dump, %d on source", t, got, want))
 		}
 	}
-	if len(bad) > 0 {
-		slices.Sort(bad)
-		return fmt.Errorf("the dump is incomplete or the source changed during the copy: %s", strings.Join(bad, "; "))
+	if len(bad) == 0 {
+		return nil, nil
 	}
-	return nil
+	if missing {
+		differ = nil
+	}
+	slices.Sort(differ)
+	slices.Sort(bad)
+	return differ, fmt.Errorf("the dump is incomplete or the source changed during the copy: %s", strings.Join(bad, "; "))
 }
 
 // firstMatch returns the first line of a text file containing needle.

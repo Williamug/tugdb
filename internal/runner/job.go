@@ -94,6 +94,9 @@ const (
 	StatusRunning   = "running"
 	StatusCompleted = "completed"
 	StatusFailed    = "failed"
+	// StatusCopied: everything was copied, but the source changed meanwhile,
+	// so the copy isn't verified as a whole. Never the end of a real move.
+	StatusCopied = "copied"
 )
 
 // Stage names, in order.
@@ -119,7 +122,10 @@ type State struct {
 	StagingBytes int64        `json:"staging_bytes"`
 	Warnings     []string     `json:"warnings,omitempty"`
 	Verify       *Verify      `json:"verify,omitempty"`
-	Error        string       `json:"error,omitempty"`
+	// SourceChanged are the tables the source modified after the copy began,
+	// when that is all that kept the migration from completing.
+	SourceChanged []string `json:"source_changed,omitempty"`
+	Error         string   `json:"error,omitempty"`
 	// Attempt counts runs of this migration: 2 and up are resumes (F12).
 	Attempt int `json:"attempt,omitempty"`
 	// Throttled says why work on the source is paused right now (F16), or

@@ -132,6 +132,7 @@ Each check maps to a row in the [failure catalogue](../decisions/0001-beat-the-s
 | 0 | Success (for `plan`: feasible) |
 | 1 | Error (bad input, connection failed…) |
 | 2 | `plan` found blockers |
+| 3 | `migrate` or `resume`: copied, but the source changed during the copy |
 
 That makes `plan` usable in scripts and CI: `tug plan prod vps || echo "not ready"`.
 
@@ -167,7 +168,7 @@ What happens:
 [5/5] cleanup   ✓  0s  staged dump deleted
 ```
 
-A migration is **completed** only if verification passes: every table, view, trigger, routine, event and foreign key of the source is there; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
+A migration is **completed** only if verification passes: every table, view, trigger, routine, event and foreign key of the source is there; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. If the source was still being written to, it's **copied**: the tables that changed are named, and the rest is verified. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
 
 ### Detaching and reattaching
 

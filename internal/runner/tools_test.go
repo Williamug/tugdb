@@ -159,11 +159,11 @@ func TestDumpRows(t *testing.T) {
 			t.Errorf("%s = %d, want %d (all: %v)", k, got[k], v, got)
 		}
 	}
-	if err := CompareDumpRows(got, want); err != nil {
+	if _, err := CompareDumpRows(got, want); err != nil {
 		t.Errorf("equal counts rejected: %v", err)
 	}
 	// The interrupted lab run: metadata written, far fewer rows than the source.
-	err = CompareDumpRows(map[string]int64{"orders": 41682}, map[string]int64{"orders": 500000, "customers": 10})
+	_, err = CompareDumpRows(map[string]int64{"orders": 41682}, map[string]int64{"orders": 500000, "customers": 10})
 	if err == nil || !strings.Contains(err.Error(), "41682") || !strings.Contains(err.Error(), "customers: not in dump") {
 		t.Errorf("incomplete dump not reported: %v", err)
 	}

@@ -52,6 +52,8 @@ Fix the cause first: the message of the failed attempt says what it was.`,
 				return err
 			case st.Status == runner.StatusCompleted:
 				return fmt.Errorf("%s already completed; there is nothing to resume", m.ID)
+			case st.Status == runner.StatusCopied:
+				return fmt.Errorf("%s ended: everything was copied, but the source changed meanwhile. Stop the application's writes, then start a new migration with %s migrate %s %s --overwrite", m.ID, app.Binary, m.Source, m.Destination)
 			case st.Status == runner.StatusRunning:
 				return fmt.Errorf("%s is still running; follow it with: %s status %s --follow", m.ID, app.Binary, m.ID)
 			}

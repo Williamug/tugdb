@@ -159,3 +159,28 @@ func TestExtraObjects(t *testing.T) {
 		t.Errorf("Extras = %q", got)
 	}
 }
+
+// Only changed rows of tables the source modified are excused.
+func TestOnlySourceChanged(t *testing.T) {
+	changed := TableCheck{Name: "hits", Destination: true, SourceRows: 9, DestRows: 5, SourceChanged: true}
+	same := TableCheck{Name: "users", Destination: true, Match: true}
+	noIndex := changed
+	noIndex.Indexes = "index i missing"
+	ok := []ObjectCheck{{Kind: "tables", Match: true}}
+	for _, c := range []struct {
+		name string
+		r    Result
+		want bool
+	}{
+		{"a changed table", Result{Tables: []TableCheck{changed, same}, Objects: ok}, true},
+		{"nothing differs", Result{Tables: []TableCheck{same}, Objects: ok}, false},
+		{"another table differs without a reason", Result{Tables: []TableCheck{changed, {Name: "x", Destination: true, SourceRows: 2, DestRows: 1}}, Objects: ok}, false},
+		{"an index is missing too", Result{Tables: []TableCheck{noIndex}, Objects: ok}, false},
+		{"an object is missing", Result{Tables: []TableCheck{changed}, Objects: []ObjectCheck{{Kind: "views"}}}, false},
+		{"an owner is missing", Result{Tables: []TableCheck{changed}, Objects: ok, MissingDefiners: []string{"a@b"}}, false},
+	} {
+		if _, got := c.r.OnlySourceChanged(); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
