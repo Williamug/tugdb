@@ -2,6 +2,17 @@
 
 What has been built so far, in order, and what the test lab found along the way. Failure numbers (F1–F31) refer to the catalogue in [ADR 0001](docs/decisions/0001-beat-the-script.md).
 
+## Unreleased
+
+### Throttling could lock up the source; finished migrations reported as failed
+
+Found by testing the concerns of a full code review in the lab.
+
+- **A pause could stop the application's writes for good (F16).** MyDumper was frozen while it held a lock on a MyISAM table. The site's updates waited for the lock, counted as load, and kept the pause going. This also happened without RELOAD (typical cPanel), where a stalled read of the table is enough. MyDumper is now frozen only when it can't block writes, and for a minute at most.
+- **A killed runner left MyDumper behind,** frozen and holding its locks. It is now killed with the runner.
+- **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
+- **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
+
 ## v1.0.0-rc.2 (2026-12-22)
 
 The second release candidate. `plan` now catches failure F31, which writing the real-migration guide uncovered. There's also CI on every pull request, the guide itself, and a clearer install-script message. [Release notes](docs/releases/v1.0.0-rc.2.md).

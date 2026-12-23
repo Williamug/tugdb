@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -108,5 +109,57 @@ func TestNeverPausesOnErrorsOrWhenOff(t *testing.T) {
 	var none *Throttle
 	if none.Wait(context.Background()) != nil || none.Summary() != "" {
 		t.Error("a nil throttle must not block")
+	}
+}
+
+// Work that may not be paused (it holds locks) goes on however busy the
+// source is, and is paused once it may be.
+func TestMayPause(t *testing.T) {
+	var may atomic.Bool
+	paused := make(chan struct{}, 1)
+	th := &Throttle{Loader: &script{loads: []int{90}}, Limit: 25, Poll: 2 * time.Millisecond,
+		MayPause: may.Load, OnPause: func() { paused <- struct{}{} }}
+	stop := th.Start(context.Background())
+	defer stop()
+	select {
+	case <-paused:
+		t.Fatal("paused although it may not")
+	case <-time.After(30 * time.Millisecond):
+	}
+	may.Store(true)
+	select {
+	case <-paused:
+	case <-time.After(time.Second):
+		t.Fatal("not paused once it may be")
+	}
+}
+
+// A pause ends after MaxPause on a source that stays busy, and work then
+// runs for MinWork before the next one.
+func TestMaxPause(t *testing.T) {
+	type event struct {
+		paused bool
+		at     time.Time
+	}
+	events := make(chan event, 100)
+	th := &Throttle{Loader: &script{loads: []int{90}}, Limit: 25, Poll: 2 * time.Millisecond,
+		MaxPause: 30 * time.Millisecond, MinWork: 40 * time.Millisecond,
+		OnChange: func(p bool, _ int) { events <- event{p, time.Now()} }}
+	stop := th.Start(context.Background())
+	defer stop()
+	var got [3]event
+	for i := range got {
+		select {
+		case got[i] = <-events:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("only %d of 3 changes", i)
+		}
+	}
+	if !got[0].paused || got[1].paused || !got[2].paused {
+		t.Fatalf("want pause, resume, pause; got %v", got)
+	}
+	// The events are stamped a little after the decisions, hence the margin.
+	if d := got[2].at.Sub(got[1].at); d < 30*time.Millisecond {
+		t.Errorf("paused again after %s, want at least MinWork", d)
 	}
 }

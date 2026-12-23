@@ -48,15 +48,27 @@ A migration reads the whole source, which can slow a busy production site down (
 
 | Stage | While the source is busy |
 |---|---|
-| extract | MyDumper is frozen (`SIGSTOP`) and continued (`SIGCONT`) after 3 seconds in a row at or under the limit. Its sessions get `net_write_timeout=86400`: a frozen client stops reading, and with the default of 60 seconds the server aborts its query after a minute (lab: `Lost connection to MySQL server during query`, exit 1). The exact row counts on the source wait before each table. |
+| extract | MyDumper is frozen (`SIGSTOP`), when that is safe (below), and continued (`SIGCONT`) after 3 seconds in a row at or under the limit, or after a minute. Its sessions get `net_write_timeout=86400`: a frozen client stops reading, and with the default of 60 seconds the server aborts its query after a minute (lab: `Lost connection to MySQL server during query`, exit 1). The exact row counts on the source wait before each table. |
 | restore (resume only) | The comparison of each destination table with the source waits before each table. The restore itself writes to the destination and isn't throttled. |
 | verify | Waits before each table. A table already being checksummed finishes. |
 
 `state.json` has `throttled` while paused, which `tug status` shows, and each stage's result says how often and how long it paused.
 
+**When MyDumper is not frozen.** A frozen MyDumper keeps its locks. If the application's writes wait for one of them, they count as load, the load never drops, and the pause never ends (lab: 40 connections updating a MyISAM table stopped completely until MyDumper was killed). So:
+
+| Lock mode | MyDumper may be frozen |
+|---|---|
+| `SAFE_NO_LOCK` (every table InnoDB) | Any time |
+| `AUTO` (RELOAD privilege) | Once its log says that every thread is done with the non-transactional tables, which it copies first |
+| `NO_LOCK` (non-InnoDB tables, no RELOAD) | Never: even a plain read of a MyISAM table blocks its writers while it is stalled. The runner's own queries still wait. Use fewer `--workers` to go easier on the source |
+
+**A pause of MyDumper lasts a minute at most;** then it works for at least 10 seconds. Its open transaction holds metadata locks, so an `ALTER TABLE` on the source would wait for it, with every query on that table queued behind.
+
+**If the runner is killed, MyDumper is killed with it** (`PR_SET_PDEATHSIG`), frozen or not, which releases its locks.
+
 **Not used: MyDumper's `--throttle`.** It only lengthens the sleep between its queries, by microseconds, and a dump streams each table through few long queries: under three times the limit, extraction took 0.7 s instead of 0.5 s, and its log never mentioned it.
 
-**Pausing has a cost.** A consistent snapshot stays open while paused, so on a busy InnoDB source the undo history grows until the copy finishes. A source that stays busier than the limit keeps the migration paused; `tug status` says so, and a higher `--max-load` lets it go on.
+**Pausing has a cost.** A consistent snapshot stays open while paused, so on a busy InnoDB source the undo history grows until the copy finishes. On a source that stays busier than the limit, the copy works about 10 seconds in every 70, and verification stays paused; `tug status` says so, and a higher `--max-load` lets it go on.
 
 ## Resuming
 

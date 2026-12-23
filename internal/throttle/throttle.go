@@ -101,6 +101,14 @@ type Throttle struct {
 	// for display: paused with the load, or resumed.
 	OnPause, OnResume func()
 	OnChange          func(paused bool, load int)
+	// MayPause, if set, is asked before each pause; while it says no, work
+	// goes on however busy the source is. Pausing work that holds locks
+	// would make the load worse: the queries it blocks count as load, so the
+	// pause would never end.
+	MayPause func() bool
+	// MaxPause, if set, ends a pause after this long even if the source is
+	// still busy, and lets work run for at least MinWork before the next.
+	MaxPause, MinWork time.Duration
 
 	mu      sync.Mutex
 	paused  bool
@@ -130,6 +138,7 @@ func (t *Throttle) Start(ctx context.Context) (stop func()) {
 	go func() {
 		defer close(done)
 		calm := 0
+		var workUntil time.Time
 		tick := time.NewTicker(t.Poll)
 		defer tick.Stop()
 		for {
@@ -145,8 +154,14 @@ func (t *Throttle) Start(ctx context.Context) (stop func()) {
 			t.mu.Unlock()
 			switch {
 			case !paused && load > t.Limit:
+				if time.Now().Before(workUntil) || (t.MayPause != nil && !t.MayPause()) {
+					break
+				}
 				t.pause(load)
 				calm = 0
+			case paused && t.MaxPause > 0 && time.Since(t.since) >= t.MaxPause:
+				t.resume(load)
+				workUntil = time.Now().Add(t.MinWork)
 			case paused && load <= t.Limit:
 				if calm++; calm >= t.Calm {
 					t.resume(load)

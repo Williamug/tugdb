@@ -208,27 +208,53 @@ func (s *Server) Resume(ctx context.Context, bin, id string, sec runner.Secrets)
 var ErrNoState = errors.New("runner has not reported yet")
 
 // State reads the runner's state file. A runner that says "running" but whose
-// process is gone is reported as failed.
+// process is gone is reported as failed. If the server can't be asked, that is
+// an error, not a failed migration.
 func (s *Server) State(ctx context.Context, id string) (*runner.State, error) {
-	path := runner.RunDir(id) + "/" + runner.StateFile
-	out, err := s.Host.Run(ctx, "cat "+remote.Quote(path)+" 2>/dev/null || true", nil)
+	return readState(id, func(cmd string) (string, error) { return s.Host.Run(ctx, cmd, nil) })
+}
+
+func readState(id string, run func(cmd string) (string, error)) (*runner.State, error) {
+	read := func() (*runner.State, error) {
+		out, err := run("cat " + remote.Quote(runner.RunDir(id)+"/"+runner.StateFile) + " 2>/dev/null || true")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(out) == "" {
+			return nil, ErrNoState
+		}
+		var st runner.State
+		if err := json.Unmarshal([]byte(out), &st); err != nil {
+			return nil, fmt.Errorf("read runner state: %w", err)
+		}
+		return &st, nil
+	}
+	st, err := read()
+	if err != nil || st.Status != runner.StatusRunning || st.PID <= 0 {
+		return st, err
+	}
+	pid := st.PID
+	out, err := run(fmt.Sprintf("if kill -0 %d 2>/dev/null; then echo alive; else echo gone; fi", pid))
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(out) == "" {
-		return nil, ErrNoState
+	switch strings.TrimSpace(out) {
+	case "alive":
+		return st, nil
+	case "gone":
+	default:
+		return nil, fmt.Errorf("check the runner process: unexpected answer %q", out)
 	}
-	var st runner.State
-	if err := json.Unmarshal([]byte(out), &st); err != nil {
-		return nil, fmt.Errorf("read runner state: %w", err)
+	// It may have finished between the two commands. Whatever it wrote before
+	// it ended is final, so read again before calling it dead.
+	if st, err = read(); err != nil {
+		return nil, err
 	}
-	if st.Status == runner.StatusRunning && st.PID > 0 {
-		if _, err := s.Host.Run(ctx, "kill -0 "+strconv.Itoa(st.PID), nil); err != nil {
-			st.Status = runner.StatusFailed
-			st.Error = "the runner process stopped unexpectedly (server restart or killed); see `tug logs " + id + "`"
-		}
+	if st.Status == runner.StatusRunning && st.PID == pid {
+		st.Status = runner.StatusFailed
+		st.Error = "the runner process stopped unexpectedly (server restart or killed); see `tug logs " + id + "`"
 	}
-	return &st, nil
+	return st, nil
 }
 
 // Logs copies a log file from the run folder to w; with follow it keeps streaming.

@@ -37,7 +37,7 @@ func LockMode(src *database.Inventory) Locking {
 		l := Locking{Mode: runner.LockAuto, Explanation: "consistent snapshot (the source user may take a global read lock)"}
 		if nonInnoDB > 0 {
 			l.NonTransactional = true
-			l.Explanation = fmt.Sprintf("consistent snapshot (global read lock, held until the %d non-InnoDB table(s) are copied: writes wait meanwhile)", nonInnoDB)
+			l.Explanation = fmt.Sprintf("consistent snapshot (the %d non-InnoDB table(s) are locked until they are copied: writes to them wait meanwhile)", nonInnoDB)
 		}
 		if src.Flavor == database.FlavorMySQL && !src.HasPrivilege("BACKUP_ADMIN") {
 			l.SkipDDLLocks = true

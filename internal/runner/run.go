@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ type Runner struct {
 	secrets Secrets
 	mu      sync.Mutex
 	state   State
+	saveMu  sync.Mutex // one state file write at a time, in order
 
 	// Resume continues a failed or interrupted migration in the same run
 	// folder (F12); prev is the state the previous attempt left.
@@ -42,6 +45,15 @@ type Runner struct {
 // throttling: a frozen MyDumper stops reading, and with the default of 60
 // seconds the server aborts its query after a minute's pause (lab).
 const ThrottleTimeout = 86400
+
+// A pause of MyDumper ends after MaxFreeze even if the source is still busy,
+// and MyDumper then works for at least MinThaw. Its open transaction holds
+// metadata locks: an ALTER TABLE on the source waits for them, and every query
+// on that table queues behind it, which is itself load.
+const (
+	MaxFreeze = time.Minute
+	MinThaw   = 10 * time.Second
+)
 
 // startLoadMonitor opens the connection that measures the source's load.
 // Throttling is a protection, not a requirement: if the load can't be
@@ -273,11 +285,14 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 					}
 				}
 				th.OnResume = func() { thaw(p) }
+				th.MayPause = r.mayFreeze(logPath)
+				th.MaxPause, th.MinWork = MaxFreeze, MinThaw
 				return th.Start(ctx)
 			})
 		stop()
 		if th != nil {
-			th.OnPause, th.OnResume = nil, nil
+			th.OnPause, th.OnResume, th.MayPause = nil, nil, nil
+			th.MaxPause, th.MinWork = 0, 0
 		}
 		if err != nil {
 			return "", err
@@ -340,6 +355,23 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 		return fmt.Sprintf("dump from attempt %d reused (%s, %d rows), still matches source counts", reused.Attempt, human(dirSize(dump)), rows), nil
 	}
 	return fmt.Sprintf("%s staged, %d rows, matches source counts", human(dirSize(dump)), rows), nil
+}
+
+// mayFreeze returns the check made before freezing MyDumper: a frozen
+// MyDumper keeps its table locks, and the application's writes then wait for
+// as long as it is frozen (lab: a site's updates stopped completely).
+func (r *Runner) mayFreeze(logPath string) func() bool {
+	safe, logged := false, false
+	return func() bool {
+		if !safe {
+			safe = FreezeSafe(r.job.LockMode, logPath)
+		}
+		if !safe && !logged {
+			logged = true
+			r.Log.Info("throttle: the source is busy, but mydumper is not paused while it may hold table locks", "lock_mode", r.job.LockMode)
+		}
+		return safe
+	}
 }
 
 func (r *Runner) restore(ctx context.Context) (string, error) {
@@ -495,6 +527,14 @@ func (r *Runner) tool(ctx context.Context, name string, args []string, logPath s
 		return 0, err
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	if name == "mydumper" {
+		// If the runner is killed, MyDumper must not stay behind, least of all
+		// frozen with its locks held. The kernel ties this to the thread that
+		// started it, so keep that thread until MyDumper has ended.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		dieWithParent(cmd)
+	}
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
@@ -579,10 +619,16 @@ func (r *Runner) warn(msg string) {
 	r.save()
 }
 
+// save writes the state file. Several goroutines call it (stages, the size
+// watcher, the throttle).
 func (r *Runner) save() {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
 	r.mu.Lock()
 	r.state.UpdatedAt = time.Now().UTC()
 	snapshot := r.state
+	snapshot.Stages = slices.Clone(r.state.Stages)
+	snapshot.Warnings = slices.Clone(r.state.Warnings)
 	r.mu.Unlock()
 	if err := WriteJSON(filepath.Join(r.Dir, StateFile), snapshot); err != nil {
 		r.Log.Error("write state", "err", err)

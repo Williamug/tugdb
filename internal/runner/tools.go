@@ -118,7 +118,8 @@ func MyDumperArgs(j *Job, defaultsFile, outDir string) []string {
 		"--compress", "ZSTD",
 		"--triggers", "--routines", "--events",
 		"--sync-thread-lock-mode", j.LockMode,
-		"--verbose", "2",
+		// 3 logs when each thread is done with the locked tables (FreezeSafe).
+		"--verbose", "3",
 	}
 	// F24, SP-08 #22: on MySQL 8 the default DDL lock needs BACKUP_ADMIN;
 	// with a lock, non-InnoDB tables must be declared or MyDumper refuses.
@@ -163,11 +164,52 @@ func MyLoaderArgs(j *Job, defaultsFile, dumpDir string, schemaAdjusted bool) []s
 	return args
 }
 
+var dumperThreadsRe = regexp.MustCompile(`Using (\d+) dumper threads`)
+
+// nonTrxDone is what each MyDumper thread logs once it has copied its share of
+// the non-transactional tables and released its locks on them.
+const nonTrxDone = "Non-Transactional tables are done"
+
+// FreezeSafe reports whether MyDumper can be frozen without holding up the
+// application's writes.
+//
+//   - SAFE_NO_LOCK: always; every table is InnoDB and no lock is taken.
+//   - NO_LOCK: never. There are non-InnoDB tables, MyDumper copies them in no
+//     particular order, and even a plain read of one blocks its writers.
+//   - AUTO: once MyDumper's log says every thread is done with the
+//     non-transactional tables. If it never does, never.
+func FreezeSafe(lockMode, logPath string) bool {
+	switch lockMode {
+	case LockSafeNoLock:
+		return true
+	case LockAuto:
+	default:
+		return false
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	threads, done := 0, 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if m := dumperThreadsRe.FindStringSubmatch(line); m != nil {
+			threads, _ = strconv.Atoi(m[1])
+		} else if strings.Contains(line, nonTrxDone) {
+			done++
+		}
+	}
+	return sc.Err() == nil && threads > 0 && done >= threads
+}
+
 // CheckToolOutput decides whether a MyDumper/MyLoader run succeeded. Exit codes
 // alone are not trusted (F20): MyDumper exits 1 on harmless warnings with a
 // complete dump, so a CRITICAL line is what marks a real failure.
 func CheckToolOutput(exitCode int, logPath string) error {
-	critical, err := firstMatch(logPath, "CRITICAL")
+	critical, err := firstMatch(logPath, "CRITICAL **")
 	if err != nil {
 		return err
 	}

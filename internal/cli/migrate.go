@@ -107,7 +107,7 @@ asks before writing to the destination.`,
 			limit, _ := throttle.ParseLimit(maxLoad, src.ThreadsRunning)
 
 			// 2. Show exactly what will happen, then ask.
-			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, locking.Explanation, definers, workers, opts.Overwrite, limit)
+			renderMigrationSummary(e.out, srcName, dstName, src, dst, a, place, locking, definers, workers, opts.Overwrite, limit)
 			if !yes {
 				ok, err := confirm(cmd.InOrStdin(), e.errOut, "Start the migration?")
 				if err != nil {
@@ -209,12 +209,12 @@ asks before writing to the destination.`,
 }
 
 func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *database.Inventory, a *planner.Assessment,
-	p *migrate.Placement, lockWhy, definers string, workers int, overwrite bool, maxLoad int) {
+	p *migrate.Placement, locking migrate.Locking, definers string, workers int, overwrite bool, maxLoad int) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Source       %s: %s %s, %s, %d tables  (%s)\n", srcName, src.Flavor, src.Version, humanBytes(a.SourceBytes), a.SourceTables, p.Source)
 	fmt.Fprintf(w, "Destination  %s: %s %s  (%s)\n", dstName, dst.Flavor, dst.Version, p.Destination)
 	fmt.Fprintf(w, "Runs on      %s@%s:%d: %s\n", p.SSH.User, p.SSH.Host, p.SSH.Port, p.Reason)
-	fmt.Fprintf(w, "Snapshot     %s\n", lockWhy)
+	fmt.Fprintf(w, "Snapshot     %s\n", locking.Explanation)
 	fmt.Fprintf(w, "Objects      views, triggers, routines and events included; owners: %s\n", map[string]string{
 		runner.DefinersKeep:  "kept as on the source",
 		runner.DefinersReown: "re-owned by the destination user",
@@ -233,6 +233,9 @@ func renderMigrationSummary(w io.Writer, srcName, dstName string, src, dst *data
 	fmt.Fprintf(w, "Workers      %d\n", workers)
 	if maxLoad > 0 {
 		fmt.Fprintf(w, "Throttle     work on the source pauses while it runs more than %d queries (now: %d; --max-load)\n", maxLoad, src.ThreadsRunning)
+		if locking.Mode == runner.LockNone {
+			fmt.Fprintln(w, "             except the copy itself: pausing it would block writes to the non-InnoDB tables")
+		}
 	} else {
 		fmt.Fprintf(w, "Throttle     off (--max-load off): the source is read at full speed however busy it is\n")
 	}
@@ -301,7 +304,7 @@ func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id stri
 			return nil
 		case errors.Is(err, migrate.ErrNoState):
 		case err != nil:
-			return err
+			return fmt.Errorf("lost track of %s: %w. It may still be running on the server; check with: %s status %s --follow", id, err, app.Binary, id)
 		case max(st.Attempt, 1) < minAttempt:
 			// The new attempt hasn't written its state yet.
 			if time.Since(began) > time.Minute {
@@ -311,7 +314,7 @@ func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id stri
 			// A pause that ended is shown before the stage it let finish; a
 			// new pause after the stage it holds up.
 			if throttled != "" && st.Throttled != throttled {
-				fmt.Fprintf(e.out, "      resumed: the source is quieter\n")
+				fmt.Fprintf(e.out, "      resumed\n")
 				throttled = ""
 			}
 			for i, s := range st.Stages {
