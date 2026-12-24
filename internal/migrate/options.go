@@ -82,8 +82,11 @@ func Gate(a *planner.Assessment, o Options) (definers string, err error) {
 	default:
 		errs = append(errs, fmt.Errorf("--definers must be keep or reown, not %q", definers))
 	}
-	if has("objects.definer_missing") && definers == "" {
-		errs = append(errs, errors.New("some views, triggers or routines are owned by accounts missing on the destination. Choose: --definers reown (the restore user owns them; recommended) or --definers keep (create the accounts on the destination yourself first)"))
+	switch {
+	case has("objects.definer_denied") && definers != runner.DefinersReown:
+		errs = append(errs, errors.New("some views, triggers or routines are owned by other accounts, and the destination user may not create objects for them: pass --definers reown (the destination user owns them)"))
+	case (has("objects.definer_missing") || has("objects.definer_unknown")) && definers == "":
+		errs = append(errs, errors.New("some views, triggers or routines are owned by accounts that are missing on the destination, or can't be checked there. Choose: --definers reown (the destination user owns them; recommended) or --definers keep (create the accounts on the destination yourself first)"))
 	}
 	if definers == "" {
 		definers = runner.DefinersKeep

@@ -108,26 +108,24 @@ func DestinationCollations(ctx context.Context, j *Job, sec Secrets) (map[string
 		return nil, fmt.Errorf("connect to destination: %w", err)
 	}
 	defer dst.Close()
-	rows, err := dst.DB.QueryContext(ctx, "SELECT COLLATION_NAME FROM information_schema.COLLATIONS")
+	names, err := dst.Collations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]bool{}
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return nil, err
-		}
+	for _, c := range names {
 		out[strings.ToLower(c)] = true
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // CheckReach connects to both databases from the runner host before anything
 // runs. The laptop reaching a database proves nothing about the server (F10):
-// cPanel's Remote MySQL allowlist and firewalls are per client address.
+// cPanel's Remote MySQL allowlist and firewalls are per client address. It also
+// refuses to copy a database onto itself: only from here is it certain which
+// servers the two addresses lead to.
 func CheckReach(ctx context.Context, j *Job, sec Secrets) error {
+	var conns []*mysql.Conn
 	for _, side := range []struct {
 		name string
 		e    Endpoint
@@ -143,7 +141,15 @@ func CheckReach(ctx context.Context, j *Job, sec Secrets) error {
 		if err != nil {
 			return fmt.Errorf("the %s database %s:%d is not reachable from this server: %w (%s)", side.name, side.e.Host, side.e.Port, err, side.hint)
 		}
-		conn.Close()
+		defer conn.Close()
+		conns = append(conns, conn)
+	}
+	same, err := mysql.SameDatabase(ctx, conns[0], conns[1])
+	if err != nil {
+		return fmt.Errorf("check that source and destination are different databases: %w", err)
+	}
+	if same {
+		return fmt.Errorf("source and destination are the same database (%s on the same server), seen from this server. Nothing was changed", j.Destination.Database)
 	}
 	return nil
 }

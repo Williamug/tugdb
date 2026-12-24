@@ -44,6 +44,26 @@ func TestPlace(t *testing.T) {
 	}
 }
 
+// A loopback address without SSH is this computer; on the runner's server it
+// would lead to another database.
+func TestPlaceLoopback(t *testing.T) {
+	ssh := &connection.SSH{Host: "a.example", Port: 22, User: "deploy"}
+	for _, h := range []string{"127.0.0.1", "localhost", "::1", "127.0.1.1"} {
+		local := conn("local", nil)
+		local.Host = h
+		if _, err := Place(local, conn("dst", ssh)); err == nil || !strings.Contains(err.Error(), "this computer") {
+			t.Errorf("source on %s: %v", h, err)
+		}
+		if _, err := Place(conn("src", ssh), local); err == nil || !strings.Contains(err.Error(), "this computer") {
+			t.Errorf("destination on %s: %v", h, err)
+		}
+		local.SSH = ssh
+		if _, err := Place(local, conn("dst", ssh)); err != nil {
+			t.Errorf("%s through SSH is the server itself: %v", h, err)
+		}
+	}
+}
+
 func TestLockMode(t *testing.T) {
 	inv := func(flavor database.Flavor, privs []string, engines ...string) *database.Inventory {
 		i := &database.Inventory{Privileges: privs}
@@ -101,6 +121,17 @@ func TestGate(t *testing.T) {
 	}
 	if _, err := Gate(a("objects.definer_missing"), Options{}); err == nil || !strings.Contains(err.Error(), "--definers") {
 		t.Errorf("missing definers need a choice: %v", err)
+	}
+	if _, err := Gate(a("objects.definer_unknown"), Options{}); err == nil {
+		t.Error("unknown owners need a choice")
+	}
+	if d, err := Gate(a("objects.definer_unknown"), Options{Definers: "keep"}); err != nil || d != runner.DefinersKeep {
+		t.Errorf("keep after checking the accounts: %q %v", d, err)
+	}
+	for _, choice := range []string{"", "keep"} {
+		if _, err := Gate(a("objects.definer_denied"), Options{Definers: choice}); err == nil || !strings.Contains(err.Error(), "reown") {
+			t.Errorf("--definers %q can't work without the privilege: %v", choice, err)
+		}
 	}
 	if d, err := Gate(a("objects.definer_missing", "destination.not_empty"), Options{Definers: "reown", Overwrite: true}); err != nil || d != runner.DefinersReown {
 		t.Errorf("explicit choices: %q %v", d, err)

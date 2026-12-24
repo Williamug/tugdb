@@ -140,3 +140,22 @@ func TestPlainDecimal(t *testing.T) {
 		t.Errorf("unbalanced parentheses: %s", e)
 	}
 }
+
+func TestExtraObjects(t *testing.T) {
+	a, b := []string{"orders", "users"}, []string{"my_own", "orders"}
+	o := ObjectCheck{Kind: "tables", Source: a, Destination: b, Missing: without(a, b), Extra: without(b, a)}
+	if !slices.Equal(o.Missing, []string{"users"}) || !slices.Equal(o.Extra, []string{"my_own"}) {
+		t.Fatalf("missing %v, extra %v", o.Missing, o.Extra)
+	}
+	if p := o.Problem(); !strings.Contains(p, "users") || strings.Contains(p, "my_own") {
+		t.Errorf("only the missing table is a problem: %q", p)
+	}
+	o.Missing, o.Match = nil, true
+	if p := o.Problem(); p != "" {
+		t.Errorf("an extra table is a problem: %q", p)
+	}
+	r := &Result{Objects: []ObjectCheck{o, {Kind: "views", Match: true}, {Kind: "events", Match: true, Extra: []string{"nightly"}}}}
+	if got := r.Extras(); got != "tables my_own; events nightly" {
+		t.Errorf("Extras = %q", got)
+	}
+}

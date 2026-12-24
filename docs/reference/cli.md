@@ -121,6 +121,9 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `destination.read_only` | blocker | The destination server is read-only |
 | `destination.not_empty` | warning | The destination database already has tables |
 | `objects.definer_missing` | warning | Objects are owned by accounts missing on the destination |
+| `objects.definer_denied` | warning | The destination user may not create objects for other owners: only `--definers reown` works |
+| `objects.definer_unknown` | warning | Whether the owners exist on the destination, or may be set, can't be checked |
+| `destination.same_database` | blocker | Both connections lead to the same database on the same server |
 | `settings.max_allowed_packet` | blocker / warning | Blocker when the measured largest row doesn't fit the destination's `max_allowed_packet`; warning when it couldn't be measured |
 | `settings.max_allowed_packet_ok` | note | The destination's limit is smaller than the source's, but the measured largest row fits |
 | `settings.sql_mode_incompatible` | blocker | The source uses a compatibility `sql_mode` (`ORACLE`, `MSSQL`, …) that MySQL 8 removed |
@@ -156,8 +159,8 @@ Plans, asks, then copies the source database to the destination through a runner
 | Flag | Description |
 |---|---|
 | `-y`, `--yes` | Don't ask for confirmation (required without a terminal). |
-| `--overwrite` | Replace tables that already exist on the destination. Required when it isn't empty. Other tables are left alone. |
-| `--definers reown\|keep` | Owners of views, triggers and routines. `reown`: the destination user owns them. `keep`: as on the source (those accounts must exist). Required when the plan reports `objects.definer_missing`. |
+| `--overwrite` | Replace tables that already exist on the destination. Required when it isn't empty. Other tables and objects are left alone, and verification lists them without failing. |
+| `--definers reown\|keep` | Owners of views, triggers and routines. `reown`: the destination user owns them. `keep`: as on the source (those accounts must exist). Required when the plan reports `objects.definer_missing`, `objects.definer_unknown` or `objects.definer_denied` (then only `reown`). |
 | `--workers <n>` | Parallel threads for MyDumper and MyLoader. Default: from the plan. |
 | `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) |
 | `--detach` | Start and return without following progress. |
@@ -167,7 +170,7 @@ Plans, asks, then copies the source database to the destination through a runner
 
 Where it runs: the destination's SSH host; else the source's; else it refuses. When both connections use SSH they must use the same host.
 
-Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; or owners are missing and `--definers` isn't given.
+Refuses before copying when: the plan has blockers (exit 2); the destination isn't empty and `--overwrite` is missing; owners are missing or can't be checked and `--definers` isn't given; both connections lead to the same database; or one of them is a loopback address on your computer while the migration runs on a server.
 
 Data is copied under a `sql_mode` that keeps every stored value, and triggers, routines and events get their source `sql_mode` back after the restore. Into MySQL 8, values it removed but that never affected anything (`NO_AUTO_CREATE_USER`, `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS`) are left out of those; the summary says so.
 

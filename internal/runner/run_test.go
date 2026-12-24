@@ -86,3 +86,20 @@ func TestSaveConcurrently(t *testing.T) {
 		}
 	}
 }
+
+// The option file with the passwords has no name on the disk, but can be read.
+func TestDeletedFile(t *testing.T) {
+	dir := t.TempDir()
+	f, err := deletedFile(dir, "password=x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if e, _ := os.ReadDir(dir); len(e) != 0 {
+		t.Errorf("left on the disk: %v", e)
+	}
+	b := make([]byte, 20)
+	if n, _ := f.ReadAt(b, 0); string(b[:n]) != "password=x\n" {
+		t.Errorf("content = %q", b[:n])
+	}
+}

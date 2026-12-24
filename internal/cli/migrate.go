@@ -80,12 +80,12 @@ asks before writing to the destination.`,
 
 			// 1. Plan. Blockers stop everything before any data moves.
 			fmt.Fprintf(e.errOut, "Planning %s → %s…\n", srcName, dstName)
-			src, dst, err := e.inspectPair(ctx, srcName, dstName)
+			src, dst, same, err := e.inspectPair(ctx, srcName, dstName)
 			if err != nil {
 				return err
 			}
 			in := e.planInput(ctx, srcName, src, dst)
-			in.ConvertCollations = convertCollations
+			in.ConvertCollations, in.SameDatabase = convertCollations, same
 			a := planner.Assess(in)
 			if !a.Feasible {
 				renderAssessment(e.out, srcName, dstName, src, dst, a)
@@ -397,11 +397,8 @@ func renderVerify(w io.Writer, v *verify.Result) {
 		fmt.Fprintln(w, "FAILED")
 	}
 	for _, o := range v.Objects {
-		switch {
-		case o.Unverifiable != "":
-			fmt.Fprintf(w, "  %s: %s\n", o.Kind, o.Unverifiable)
-		case !o.Match:
-			fmt.Fprintf(w, "  %s differ: source %v, destination %v\n", o.Kind, o.Source, o.Destination)
+		if p := o.Problem(); p != "" {
+			fmt.Fprintf(w, "  %s\n", p)
 		}
 	}
 	for _, t := range v.Tables {
@@ -411,6 +408,9 @@ func renderVerify(w io.Writer, v *verify.Result) {
 	}
 	if len(v.MissingDefiners) > 0 {
 		fmt.Fprintf(w, "  owners missing on destination: %s\n", strings.Join(v.MissingDefiners, ", "))
+	}
+	if x := v.Extras(); x != "" {
+		fmt.Fprintf(w, "  Only on the destination, left alone: %s\n", x)
 	}
 	fmt.Fprintf(w, "  %s\n", v.Note)
 }

@@ -212,8 +212,25 @@ func (c *Conn) objects(ctx context.Context, inv *database.Inventory) error {
 	return nil
 }
 
+// Collations lists every collation the server knows, by the names tables use.
+// MariaDB 10.10+ lists its UCA 14.0.0 collations without their character set
+// (uca1400_ai_ci), while tables name them in full (utf8mb4_uca1400_ai_ci, the
+// default from 11.4 on); the full names are in another view.
+func (c *Conn) Collations(ctx context.Context) ([]string, error) {
+	out, err := c.strings(ctx, "SELECT COLLATION_NAME FROM information_schema.COLLATIONS")
+	if err != nil {
+		return nil, err
+	}
+	// The column doesn't exist on MySQL and older MariaDB.
+	full, err := c.strings(ctx, "SELECT FULL_COLLATION_NAME FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY")
+	if err == nil {
+		out = dedupe(append(out, full...))
+	}
+	return out, nil
+}
+
 func (c *Conn) collations(ctx context.Context, inv *database.Inventory) error {
-	supported, err := c.strings(ctx, "SELECT COLLATION_NAME FROM information_schema.COLLATIONS")
+	supported, err := c.Collations(ctx)
 	if err != nil {
 		return err
 	}
@@ -270,6 +287,9 @@ func (c *Conn) privileges(ctx context.Context, inv *database.Inventory) error {
 	privs = slices.DeleteFunc(privs, func(p string) bool { return p == "USAGE" })
 	inv.Privileges = dedupe(privs)
 
+	if err := c.DB.QueryRowContext(ctx, "SELECT CURRENT_USER()").Scan(&inv.CurrentUser); err != nil {
+		return err
+	}
 	var role sql.NullString
 	if err := c.DB.QueryRowContext(ctx, "SELECT CURRENT_ROLE()").Scan(&role); err == nil {
 		inv.PrivilegesIncomplete = role.Valid && role.String != "" && role.String != "NONE"

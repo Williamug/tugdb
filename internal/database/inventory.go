@@ -103,6 +103,8 @@ type Inventory struct {
 
 	// Privileges held by the connecting user, global plus schema-level for Database.
 	Privileges []string `json:"privileges"`
+	// CurrentUser is the account the connection is logged in as ("user@host").
+	CurrentUser string `json:"current_user,omitempty"`
 	// PrivilegesIncomplete is true when roles may grant privileges we cannot see.
 	PrivilegesIncomplete bool `json:"privileges_incomplete,omitempty"`
 
