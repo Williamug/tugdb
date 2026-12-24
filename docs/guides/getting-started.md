@@ -82,6 +82,8 @@ tug connection test prod      # connect again and show the server version
 tug connection remove prod    # forget it (the database itself is untouched)
 ```
 
+Past migrations stay in `tug status` after a removal. Their logs and leftover dumps on the server are reached through the connection, so [clean up](#cleaning-up-after-failed-migrations) first.
+
 ## 3. Inspect a database
 
 ```bash
@@ -114,12 +116,12 @@ What `plan` checks today:
 - collations the destination doesn't support;
 - privileges the destination user needs for the objects being moved;
 - triggers and functions a destination writing a binary log would refuse (no SUPER, or functions not declared DETERMINISTIC, NO SQL or READS SQL DATA);
-- a read-only or non-empty destination;
-- objects owned by accounts that don't exist on the destination;
+- a read-only or non-empty destination, or one that is the source itself;
+- objects owned by accounts that don't exist on the destination, or that the destination user may not create for others;
 - `max_allowed_packet` too small for large rows;
 - `sql_mode` values the destination no longer accepts;
 - `FLOAT` columns, which every logical copy keeps to 6 significant digits;
-- MyISAM tables (no consistent snapshot) and tables without keys (no resumable chunks);
+- MyISAM tables (no consistent snapshot) and tables without keys (always copied whole);
 - shared-hosting limits (no RELOAD privilege) and live-migration readiness;
 - how busy the source is right now, and the load at which the migration will pause (`--max-load`).
 
@@ -138,7 +140,7 @@ That makes `plan` usable in scripts and CI: `tug plan prod vps || echo "not read
 
 ### JSON output
 
-Add `--json` to any command for machine-readable output:
+Add `--json` to `plan`, `inspect`, `verify`, `status`, `clean` or `connection list` for machine-readable output:
 
 ```bash
 tug plan prod vps --json | jq '.findings[] | select(.severity == "blocker")'
@@ -168,7 +170,7 @@ What happens:
 [5/5] cleanup   ✓  0s  staged dump deleted
 ```
 
-A migration is **completed** only if verification passes: every table, view, trigger, routine, event and foreign key of the source is there; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. If the source was still being written to, it's **copied**: the tables that changed are named, and the rest is verified. Otherwise it's **failed**, and the staged dump is kept on the server for diagnosis.
+A migration is **completed** only if verification passes: every table, view, trigger, routine, event and foreign key of the source is there; the same rows with the same content in every table (a checksum of every row, computed on each server); and every object owner present on the destination. `--verify quick` compares row counts instead of content, for very large databases. If the source was still being written to, it's **copied**: the tables that changed are named, and the rest is verified. Otherwise it's **failed**, and the staged dump is kept on the server, so that `tug resume <id>` can continue without copying the source again.
 
 ### Detaching and reattaching
 
@@ -190,6 +192,17 @@ tug verify cpanel vps
 ```
 
 Compares the two databases row by row without copying anything, the same check a migration ends with. Both are only read.
+
+### Cleaning up after failed migrations
+
+A failed migration's dump is a full copy of your data, and it stays on the server until you resume the migration or delete it:
+
+```bash
+tug clean             # list what past migrations left; deletes nothing
+tug clean --all       # delete it, after asking (or give migration ids)
+```
+
+Logs and history stay. A migration that is still running is never touched.
 
 ### What the server needs
 
@@ -219,7 +232,7 @@ The state folder is created with permissions `0700` and the database with `0600`
 ## Current limitations
 
 - `plan` inspects from your machine (or through the SSH tunnel). The runner re-checks reachability from the server before it moves anything ([ADR 0003](../decisions/0003-execution-placement.md)).
-- `plan` warns if MyDumper is missing **on your computer**; what matters is the server, which the runner checks in preflight.
+- `plan` doesn't check MyDumper on the server; the runner does, in preflight, before anything is copied.
 - Resume works per table: a table that was partly loaded is loaded again whole, not from the chunk where it stopped.
 - Into MySQL 8 from a source using a compatibility `sql_mode` (`ORACLE`, `MSSQL`, `DB2`, …): blocked, because dropping it could change how routines behave. Harmless removed values such as `NO_AUTO_CREATE_USER` are handled automatically.
 - Both databases must be reachable from one server. Tunnelling from one SSH host to another isn't supported yet.

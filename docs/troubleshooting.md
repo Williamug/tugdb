@@ -9,11 +9,12 @@
 | `knownhosts: key mismatch` | The server's key changed since it was recorded, which can mean a reinstalled server or an attack. | Confirm with the server owner, then remove the old line with `ssh-keygen -R host` (for a non-standard port: `ssh-keygen -R '[host]:port'`). |
 | `ssh key is encrypted` | The key has a passphrase. | Re-add the connection with `--ssh-passphrase`, or load the key into `ssh-agent` and leave out `--ssh-key`. |
 | `no ssh key path given and SSH_AUTH_SOCK is not set` | No key and no agent. | Pass `--ssh-key`, or start `ssh-agent` and `ssh-add` your key. |
+| `no terminal to confirm on: pass --yes` | `migrate`, `resume` and `clean` ask before they act, and there is nobody to ask in a script. | Check what it would do, then add `--yes`. |
 | `no terminal for a password prompt` | Running from a script. | Use `--password-stdin`, `--no-password`, or `TUGDB_<NAME>_PASSWORD`. |
 | `write credential store …` | No keychain on this machine (common on headless Linux). | Set `TUGDB_<NAME>_PASSWORD` instead. |
 | `connection "x" already exists` | A connection with that name exists. | `tug connection remove x`, then add it again. |
 | `connection "x" is used by a migration last seen running` | Following that migration goes through this connection. | `tug status <id>` asks the server; once the migration has ended, remove it. If the server is gone: `--force`. |
-| `… reached through connection "x", which has been removed` | `status`, `logs` and `resume` need the connection the migration ran through. | Add it again under the same name. |
+| `… reached through connection "x", which has been removed` | `status`, `logs`, `resume` and `clean` need the connection the migration ran through. | Add it again under the same name. |
 | `connection "x" is used by recorded migrations` | TugDB up to v1.0.0-rc.2 couldn't remove a connection once a migration had used it. | Update TugDB. |
 | `plan` exits with code 2 | The plan found blockers. | Read the Blockers section; each one has a fix (→). |
 | `the destination database already has tables: pass --overwrite` | The destination isn't empty. | Check it's the right database, then add `--overwrite`. |
@@ -52,7 +53,7 @@
 | `tugdb install: there is no final TugDB release yet, only release candidates` | Only pre-releases exist, and without `TUGDB_VERSION` the script installs final releases only. | Pick a version from the releases page: `… \| TUGDB_VERSION=v1.0.0-rc.2 sh`. |
 | `tugdb install: checksum mismatch …` | The download is damaged or isn't the published file. Nothing was installed. | Try again; if it persists, don't install it, and report it. |
 | `the runner process stopped unexpectedly (server restart or killed)` | The server rebooted, ran out of memory, or the runner was killed. | `tug resume <id>`: finished tables are kept, the dump is reused if it was complete. |
-| `the previous attempt's runner stopped, but its tools are still working on the server` (resume) | MyDumper or MyLoader carried on after the runner died. | Wait for them to finish (then resume, which keeps what they loaded), or stop them with `kill <pid>` on the server and resume. |
+| `the previous attempt's runner stopped, but its tools are still working on the server` (resume) | MyDumper or MyLoader carried on after the runner died (possible before v1.0.0-rc.3). | Wait for them to finish (then resume, which keeps what they loaded), or stop them with `kill <pid>` on the server and resume. |
 | `The source changed since attempt N copied it, so that copy was discarded` (resume) | Rows were written to the source after the first attempt copied it, so its dump is stale. Nothing was written to the destination. | Stop the application's writes, then `tug resume <id>` again: it copies the source afresh and still keeps destination tables already identical to it. |
 | `the resumed runner has not reported after a minute` | The runner on the server failed before writing its state. | `tug logs <id>` shows why. |
 | `table …: indexes missing on the destination` / `foreign keys missing on the destination` (verify) | The table has every row but not its full structure: typically a restore interrupted after the rows, before MyLoader added its indexes or foreign keys. | `tug resume <id>` reloads such tables. |
@@ -63,7 +64,6 @@
 | `Measuring the largest rows …` takes long | It reads the large columns once, only when the destination's limit is smaller than the source's. It stops after a minute. | Raise the destination's `max_allowed_packet` to at least the source's and no measurement is needed. Otherwise the server still checks exactly after the dump. |
 | `a row or statement is larger than the destination's max_allowed_packet (F7)` | The destination refuses packets as big as your largest row. `plan` warns about this beforehand. | On the destination: `SET GLOBAL max_allowed_packet = 1073741824;` and set it in `my.cnf` so it survives a restart. Then run again with `--overwrite`. |
 | `The source sql_mode includes ORACLE …` (blocker) | A compatibility mode MySQL 8 no longer has. | Check the objects work without it, remove it from the source's `sql_mode`, or migrate into MariaDB. |
-| `the runner process stopped unexpectedly` | The server rebooted or the process was killed. | Run the migration again with `--overwrite` (resume arrives in Phase 3). |
 
 ## Test lab
 

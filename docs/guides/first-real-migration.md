@@ -229,16 +229,16 @@ tug verify old new
 | `plan` or `migrate` stops with a message | Look it up in [troubleshooting](../troubleshooting.md). |
 | The migration failed or stopped | `tug status <id>` and `tug logs <id>`. For the dump or restore tool's own output, add `--tool extract` or `--tool restore`. |
 | It was interrupted (VPS rebooted, runner killed) | `tug resume <id>`: tables already verified are kept; the rest is copied again. |
-| Verification failed | `tug status <id>` shows what differs; the staged dump stays on the VPS for diagnosis. Nothing is lost on the source. |
+| Verification failed | `tug status <id>` shows what differs; the staged dump stays on the VPS. Nothing is lost on the source. Fix the cause, then `tug resume <id>`. |
 | Anything unexpected | Fill in the [record sheet](#record-sheet) and [open an issue](https://github.com/Williamug/tugdb/issues). Never paste passwords. |
 
 ## 9. Afterwards
 
 - **Remote MySQL:** remove the VPS's IP on the old host when you no longer need it.
-- **Connections:** `tug connection remove old` (and `new`). This forgets them and their passwords; the databases are untouched. Do it last: `tug status <id>` and `tug logs` reach the VPS through them.
-- **Leftover dumps:** `tug clean` lists what failed attempts left on the VPS, and `tug clean --all` deletes it. Each is a full copy of your data. Do this before removing the connections.
+- **Leftover dumps:** `tug clean` lists what failed attempts left on the VPS, and `tug clean --all` deletes it. Each is a full copy of your data.
 - **On the VPS,** `~/.tugdb` holds the runner and each migration's logs; staged dumps are already deleted after a verified migration. Delete the folder when you no longer need the logs: `rm -rf ~/.tugdb`.
 - **The restore user:** drop it if the site uses its own: `DROP USER 'tugdb'@'127.0.0.1';`.
+- **Connections:** `tug connection remove old` (and `new`). This forgets them and their passwords; the databases are untouched. Do it last: `tug status <id>`, `tug logs` and `tug clean` reach the VPS through them.
 
 ## Record sheet
 

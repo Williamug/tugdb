@@ -108,8 +108,8 @@ tug migrate cpanel vps-mariadb
 ```
 
 ```
-Error: some views, triggers or routines are owned by accounts missing on the destination.
-Choose: --definers reown (the restore user owns them; recommended) or --definers keep (...)
+Error: some views, triggers or routines are owned by accounts that are missing on the destination, or can't be
+checked there. Choose: --definers reown (the destination user owns them; recommended) or --definers keep (...)
 ```
 
 **What this means:** the trigger and routines belong to `acct_olddev`, a user that doesn't exist on the VPS. Copied as they are, the data looks perfect, but every new order fails with "the user specified as a definer does not exist". TugDB makes you choose. `reown` makes the VPS's own user the owner.
@@ -424,7 +424,7 @@ tug status <id>
 [3/5] restore   …
 Migration mig-… FAILED: the runner process stopped unexpectedly (server restart or killed)
 The destination may hold a partial copy.
-The staged dump (683.0 KiB) was kept on the server in $HOME/.tugdb/runs/mig-….
+The staged dump (683.0 KiB) was kept on the server in $HOME/.tugdb/runs/mig-…. Once you don't need it, delete it with: tug clean mig-…
 Fix the cause, then continue from what was finished: tug resume mig-…
 ```
 
@@ -489,6 +489,7 @@ tests/lab/scripts/lab.sh busy-source 20 && tug migrate cpanel vps-mariadb --defi
 Queries running on the source now: 41
 …
 Throttle     work on the source pauses while it runs more than 10 queries (now: 40; --max-load)
+             except the copy itself: pausing it would block writes to the non-InnoDB tables
 …
 [2/5] extract   …
       extract paused: the source is busy (40 queries running; limit 10)
@@ -499,7 +500,7 @@ Throttle     work on the source pauses while it runs more than 10 queries (now: 
 Three things to notice:
 
 - **40, not 41.** The server was running 41 queries; one was TugDB's own measurement. MyDumper's and verification's queries are never counted, or the migration would pause itself.
-- **MyDumper was frozen, not stopped.** It continued where it was, 3 seconds after the load ended. The copy is still checked row by row as always.
+- **The copy itself wasn't paused here,** only TugDB's own row counts on the source, until 3 seconds after the load ended. This shop has a MyISAM table, and a paused copy could keep it locked: the website's writes would hang, which is worse than the load. When every table is InnoDB, MyDumper is frozen too, for a minute at most at a time ([how it decides](../reference/runner.md#throttling)).
 - **The default adapts.** Without `--max-load`, the limit is 25, or 20% above the load the plan saw. Here the plan saw 40, so the default would have been 48, and nothing would have paused. A server that's always this busy isn't held up from the first second.
 
 The independent checker:
@@ -509,6 +510,29 @@ make lab-oracle
 ```
 
 `--max-load off` reads the source at full speed however busy it is; the summary says so.
+
+## 14. Clean up after failed migrations
+
+A failed migration keeps its dump on the server, so that `tug resume` can use it. That dump is a full copy of the data. Step 11's failed attempt left one:
+
+```bash
+tug clean
+```
+
+```
+ID                        STATUS  SIZE     SERVER                 NOTE
+mig-20261224-062329-b5c0  failed  4.5 MiB  deploy@127.0.0.1:2222
+
+4.5 MiB in total. Delete with tug clean <id>, or all of it with tug clean --all.
+```
+
+That only lists them; you may see more from other attempts. To delete them:
+
+```bash
+tug clean --all
+```
+
+It asks first. Logs and history stay, and a migration that is still running is never touched.
 
 ## Start over or stop
 
@@ -523,7 +547,7 @@ Next: [Getting started](getting-started.md) is the same flow against your own re
 
 ## All the commands, in Claude Code form
 
-The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion, step 12 with resume, step 13 with throttling). In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
+The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 December 2026 (step 9 updated for the row-size check, step 10 added with checksum verification, step 11 with collation conversion, step 12 with resume, step 13 with throttling, step 14 with clean-up). All steps were run again on 24 December 2026. In your own terminal, drop the `!` and, after `source tests/lab/env.sh`, shorten `tests/lab/scripts/lab.sh tug` to `tug`.
 
 | Step | Command | What you should see |
 |---|---|---|
@@ -571,3 +595,5 @@ The whole walkthrough in order, as we ran it from the Claude Code prompt on 20 D
 | 13 | `! tests/lab/scripts/lab.sh tug plan cpanel vps-mariadb` | `The source is running 0 queries right now … more than 25 (--max-load)` |
 | 13 | `! tests/lab/scripts/lab.sh busy-source 20 && tests/lab/scripts/lab.sh tug migrate cpanel vps-mariadb --definers reown --max-load 10 --yes` | `Queries running on the source now: 41`, `extract paused: the source is busy (40 queries running; limit 10)`, `resumed`, `paused 1× for …`, `completed` |
 | 13 | `! make lab-oracle` | `ORACLE: IDENTICAL` |
+| 14 | `! tests/lab/scripts/lab.sh tug clean` | What failed migrations left on the VPS, at least step 11's |
+| 14 | `! tests/lab/scripts/lab.sh tug clean --all --yes` | `mig-…: deleted (…)` for each |
