@@ -388,7 +388,7 @@ func renderResult(w io.Writer, st *runner.State) {
 			fmt.Fprintln(w, "The destination may hold a partial copy.")
 		}
 		if st.StagingBytes > 0 && st.Stage("cleanup").Status != "done" {
-			fmt.Fprintf(w, "The staged dump (%s) was kept on the server in %s.\n", humanBytes(st.StagingBytes), runner.RunDir(st.ID))
+			fmt.Fprintf(w, "The staged dump (%s) was kept on the server in %s. Once you don't need it, delete it with: %s clean %s\n", humanBytes(st.StagingBytes), runner.RunDir(st.ID), app.Binary, st.ID)
 		}
 		fmt.Fprintf(w, "Logs: %s logs %s  (tool output: --tool extract|restore)\n", app.Binary, st.ID)
 		fmt.Fprintf(w, "Fix the cause, then continue from what was finished: %s resume %s\n", app.Binary, st.ID)

@@ -107,6 +107,7 @@ func newRoot(e *env) *cobra.Command {
 		newVerifyCmd(e),
 		newStatusCmd(e),
 		newLogsCmd(e),
+		newCleanCmd(e),
 		newRunnerCmd(e),
 	)
 	return root

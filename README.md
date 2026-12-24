@@ -137,6 +137,7 @@ To try it without real servers, **[Try TugDB yourself](docs/guides/try-it.md)** 
 | `tug verify <source> <destination>` | Compare two databases row by row; reads only |
 | `tug resume <id>` | Continue a failed or interrupted migration, keeping what it finished |
 | `tug status [id]`, `tug logs <id>` | Follow a migration and read its logs from the server |
+| `tug clean [id]` | List or delete the dumps that failed migrations left on the server |
 
 Every command, flag and check: [CLI reference](docs/reference/cli.md).
 

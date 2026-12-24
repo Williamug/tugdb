@@ -28,8 +28,8 @@ Each migration gets `~/.tugdb/runs/<id>/` (mode `0700`):
 | `state.json` | Status, stages, warnings, verification result; written atomically | Kept |
 | `runner.log` | The runner's log (never contains passwords) | Kept |
 | `extract.log`, `restore.log` | MyDumper's and MyLoader's own output | Kept |
-| `tmp/` | Temporary files of MyDumper/MyLoader (instead of the server's `/tmp`) | Deleted after a verified migration; kept after a failure |
-| `dump/` | The staged, compressed dump | Deleted after a verified migration unless `--keep-staging`; kept after a failure |
+| `tmp/` | Temporary files of MyDumper/MyLoader (instead of the server's `/tmp`) | Deleted after a verified migration; kept after a failure until `tug clean` |
+| `dump/` | The staged, compressed dump | Deleted after a verified migration unless `--keep-staging`; kept after a failure until `tug clean` |
 | `dump-complete.json` | Written when the dump passed every check (attempt, time, rows): only such a dump is reused by `tug resume` | Kept; removed when the dump is discarded |
 | `schema-adjusted.txt` | The changes made to the dump's schema files (MySQL → MariaDB, `--convert-collations`), so a resumed attempt reports them and knows the files differ from MyDumper's | Kept |
 

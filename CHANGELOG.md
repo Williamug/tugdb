@@ -13,6 +13,10 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### `tug clean` deletes the dumps failed migrations leave
+
+A failed migration keeps its dump on the server for `tug resume`, and nothing ever deleted it: a full copy of the data, for good. `tug clean` lists what past migrations left on their servers; `tug clean <id>` and `tug clean --all` delete it after asking. Logs and history stay, `tug resume` still works, and nothing that is still running is touched.
+
 ### `tug connection remove` works after a migration
 
 A connection used by any migration could never be removed, so its password stayed in the keychain, and the guide's clean-up step failed. Migration records now keep the connections' names instead of references to them. History stays in `tug status`; existing state is upgraded on the first run, after which an older `tug` can't record migrations in it. Removal is refused while a migration that uses the connection was last seen running, unless `--force` is given. `make lab-connect` now refreshes the lab's connections.

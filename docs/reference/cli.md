@@ -167,7 +167,7 @@ Plans, asks, then copies the source database to the destination through a runner
 | `--overwrite` | Replace tables that already exist on the destination. Required when it isn't empty. Other tables and objects are left alone, and verification lists them without failing. |
 | `--definers reown\|keep` | Owners of views, triggers and routines. `reown`: the destination user owns them. `keep`: as on the source (those accounts must exist). Required when the plan reports `objects.definer_missing`, `objects.definer_unknown` or `objects.definer_denied` (then only `reown`). |
 | `--workers <n>` | Parallel threads for MyDumper and MyLoader. Default: from the plan. |
-| `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) |
+| `--keep-staging` | Keep the staged dump on the server after a verified migration. (A failed migration always keeps it.) Delete it later with `tug clean`. |
 | `--detach` | Start and return without following progress. |
 | `--convert-collations` | Convert table and column collations the destination lacks to their closest equivalent: MySQL 8's `utf8mb4_0900_ai_ci` → `utf8mb4_unicode_520_nopad_ci` and `utf8mb4_0900_bin` → `utf8mb4_nopad_bin` on MariaDB before 11.4.5 (F28). Only the schema changes; data is copied as is and verified. Run `tug plan --convert-collations` first to see what changes. Other collations without an equivalent stay blocked. |
 | `--verify checksum\|quick` | Verification after the restore. `checksum` (default): object lists, owners, row counts and the content of every row. `quick`: object lists, owners and exact row counts only, for very large databases. |
@@ -222,6 +222,31 @@ It shows where the previous attempt stopped and asks before starting. Refused wh
 The migration keeps its `--max-load`; resume's comparison with the source and its row counts wait while the source is busy, too.
 
 Exit codes as for `tug migrate`.
+
+---
+
+## `tug clean [migration-id...]`
+
+Lists or deletes what past migrations left on their servers. A migration that fails keeps its dump there, so that `tug resume` can reuse it; that dump is a full copy of the data.
+
+```bash
+tug clean                             # list; deletes nothing
+tug clean mig-20261220-201053-2350    # delete what this migration left
+tug clean --all                       # delete what every ended migration left
+```
+
+| Flag | Description |
+|---|---|
+| `--all` | Every ended migration started from this computer. |
+| `-y`, `--yes` | Don't ask for confirmation. |
+
+- **Deleted:** the dump, the tools' temporary files, and password files that a killed runner of v1.0.0-rc.2 or earlier left.
+- **Kept:** logs, state and history. `tug resume` still works; it copies the source again.
+- **Never touched:** a migration that is still running, whose tools are still working, or whose state can't be read.
+
+It covers the migrations in this computer's `tug status`, on servers whose connection is still registered. With `--json`: an array of what was found, with `bytes`, `deleted` and, if it can't be deleted, `kept`.
+
+Exit codes: 0 done; 1 a server couldn't be checked, or something asked for wasn't deleted.
 
 ---
 

@@ -236,6 +236,7 @@ tug verify old new
 
 - **Remote MySQL:** remove the VPS's IP on the old host when you no longer need it.
 - **Connections:** `tug connection remove old` (and `new`). This forgets them and their passwords; the databases are untouched. Do it last: `tug status <id>` and `tug logs` reach the VPS through them.
+- **Leftover dumps:** `tug clean` lists what failed attempts left on the VPS, and `tug clean --all` deletes it. Each is a full copy of your data. Do this before removing the connections.
 - **On the VPS,** `~/.tugdb` holds the runner and each migration's logs; staged dumps are already deleted after a verified migration. Delete the folder when you no longer need the logs: `rm -rf ~/.tugdb`.
 - **The restore user:** drop it if the site uses its own: `DROP USER 'tugdb'@'127.0.0.1';`.
 

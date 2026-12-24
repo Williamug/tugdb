@@ -144,7 +144,9 @@ func renderResumeSummary(e *env, id, src, dst, host string, st *runner.State) {
 	} else {
 		fmt.Fprintf(w, "Stopped      %s\n", reason)
 	}
-	if ex := st.Stage("extract"); ex != nil && ex.Status == "done" {
+	if ex := st.Stage("extract"); ex != nil && ex.Status == "done" && st.StagingBytes == 0 {
+		fmt.Fprintf(w, "Dump         deleted from the server; the source is copied again\n")
+	} else if ex != nil && ex.Status == "done" {
 		fmt.Fprintf(w, "Dump         reused, once the source is confirmed to have the same rows\n")
 	} else {
 		fmt.Fprintf(w, "Dump         reused if the previous attempt finished and checked it; otherwise copied from the source again\n")
