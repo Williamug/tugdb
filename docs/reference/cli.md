@@ -137,7 +137,7 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
 | `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
 | `settings.time_zone`, `settings.sql_mode` | note | Server settings differ |
-| `cdc.*` | note | Readiness for live migration (a later release) |
+| `cdc.*` | note | Whether the source is set up for live migration, which TugDB doesn't offer |
 
 When privileges may come from an active role, privilege blockers are downgraded to warnings, because roles aren't visible to the check.
 

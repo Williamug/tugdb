@@ -447,3 +447,23 @@ func TestBinlogRoutines(t *testing.T) {
 		})
 	}
 }
+
+// Live migration is built only if people ask for it (ADR 0002).
+func TestPlanPromisesNoLiveMigration(t *testing.T) {
+	src, dst := baseSource(), baseDest()
+	src.Binlog = database.Binlog{Enabled: true, Format: "ROW"}
+	src.Privileges = append(src.Privileges, "REPLICATION SLAVE")
+	a := Assess(Input{Source: src, Destination: dst, Tools: mydumperTools()})
+	text := strings.Join(a.Reasons, "\n")
+	for _, f := range a.Findings {
+		text += "\n" + f.Message
+	}
+	if !strings.Contains(text, "does not offer it") || !strings.Contains(text, "stop the application's writes") {
+		t.Errorf("the plan does not say the copy is offline:\n%s", text)
+	}
+	for _, promise := range []string{"later release", "arrives with", "MVP"} {
+		if strings.Contains(text, promise) {
+			t.Errorf("the plan promises live migration (%q):\n%s", promise, text)
+		}
+	}
+}

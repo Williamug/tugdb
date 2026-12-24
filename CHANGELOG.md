@@ -13,6 +13,10 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### `plan` no longer promises live migration
+
+For a source with binary logging, `plan` said "live sync arrives with CDC support" and "available in a later release". Live migration is built only if people ask for it (ADR 0002). `plan` now says that the copy is offline and that writes must stop for the real move.
+
 ### `tug clean` deletes the dumps failed migrations leave
 
 A failed migration keeps its dump on the server for `tug resume`, and nothing ever deleted it: a full copy of the data, for good. `tug clean` lists what past migrations left on their servers; `tug clean <id>` and `tug clean --all` delete it after asking. Logs and history stay, `tug resume` still works, and nothing that is still running is touched.
