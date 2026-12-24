@@ -128,6 +128,10 @@ type State struct {
 	Error         string   `json:"error,omitempty"`
 	// Attempt counts runs of this migration: 2 and up are resumes (F12).
 	Attempt int `json:"attempt,omitempty"`
+	// RestoreStarted is set once any attempt began the restore, and carried
+	// over by the next ones: an attempt that fails earlier (say, because the
+	// network is still down) must not hide a half-loaded destination.
+	RestoreStarted bool `json:"restore_started,omitempty"`
 	// Throttled says why work on the source is paused right now (F16), or
 	// is empty.
 	Throttled string `json:"throttled,omitempty"`
@@ -136,6 +140,17 @@ type State struct {
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// RestoreBegan reports whether this or an earlier attempt started writing to
+// the destination.
+func (s *State) RestoreBegan() bool {
+	if s.RestoreStarted {
+		return true
+	}
+	// Runners up to v1.0.0-rc.2 recorded only the stage.
+	st := s.Stage("restore")
+	return st != nil && st.Status != "pending" && st.Status != "skipped"
 }
 
 // Stage returns the named stage.

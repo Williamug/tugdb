@@ -151,7 +151,7 @@ func renderResumeSummary(e *env, id, src, dst, host string, st *runner.State) {
 	} else {
 		fmt.Fprintf(w, "Dump         reused if the previous attempt finished and checked it; otherwise copied from the source again\n")
 	}
-	if r := st.Stage("restore"); r != nil && r.Status != "pending" && r.Status != "skipped" {
+	if st.RestoreBegan() {
 		fmt.Fprintf(w, "Destination  tables identical to the source (rows, columns, indexes, foreign keys) are kept; the others are dropped and loaded again\n")
 	}
 	fmt.Fprintf(w, "\nThe source is only read.\n")

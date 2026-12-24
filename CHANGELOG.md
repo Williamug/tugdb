@@ -13,6 +13,10 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### A failed resume no longer breaks the next one
+
+Found by the 10 GB test. A migration was interrupted during its restore, and a resume then failed early because the network was still down. The next resume no longer knew that the destination was half loaded: it loaded the whole dump again and stopped with `Table '…' already exists`. That a restore has begun is now carried over from attempt to attempt, and so is the size of the staged dump, which the failure message had stopped mentioning.
+
 ### `plan` no longer promises live migration
 
 For a source with binary logging, `plan` said "live sync arrives with CDC support" and "available in a later release". Live migration is built only if people ask for it (ADR 0002). `plan` now says that the copy is offline and that writes must stop for the real move.
