@@ -187,11 +187,15 @@ Deploying the runner to deploy@vps.example.com…
 [3/5] restore   ✓   loaded into the VPS's database
 [4/5] verify    ✓   every row compared by checksum, all objects present
 [5/5] cleanup   ✓   staged dump deleted
-Migration mig-… completed.
+Migration mig-… copied, but the source changed during the copy.
+Not verified, because they changed: wp_options, wp_posts. Everything else is.
 ```
+
+On a live site, that last message is the normal result: visitors changed something while it was being copied. If nothing changed, it says `completed`.
 
 - **Ctrl-C only detaches.** The migration keeps running on the VPS. Reattach with `tug status <id> --follow`.
 - **If the site gets busy,** the work on the source pauses on its own while more than 25 queries run (`--max-load`), and resumes when it calms down.
+- **"copied" is enough for a rehearsal, not for the move:** the tables it names couldn't be compared with a source that had moved on.
 - **"completed" means verified:** the copy has the same rows with the same content, and the same views, triggers, routines and events.
 
 Then try the site against the copy, if you can do that without real visitors: for example a staging copy of the site on the VPS, pointed at the `shop` database there.
@@ -207,7 +211,7 @@ When the rehearsal went well:
    tug migrate old new --definers reown --overwrite
    ```
 
-   `--overwrite` replaces the tables from the rehearsal.
+   `--overwrite` replaces the tables from the rehearsal. This time it must end with `completed`. If it says `copied`, something is still writing to the old database: find it, stop it, and run this again.
 3. **Point the site at the new database:** the site's config on the new server (`wp-config.php`: `DB_HOST` `localhost`, `DB_NAME` `shop`, and the user and password your site will use there), then move DNS to the VPS as usual. Give the site its own database user. `tugdb` is the restore user.
 4. **Check the site.** Log in, open pages, place a test order.
 5. **Keep the old host as it is for a few days.** TugDB never changed it, so going back is pointing DNS and config back.

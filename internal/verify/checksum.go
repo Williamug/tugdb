@@ -119,8 +119,8 @@ type sum struct {
 // rangeBuckets is how many key ranges a differing table is split into.
 const rangeBuckets = 64
 
-func compareTable(ctx context.Context, src, dst Side, table string, onDest bool, level string) (TableCheck, error) {
-	tc, err := compareContent(ctx, src, dst, table, onDest, level)
+func compareTable(ctx context.Context, src, dst Side, table string, onDest bool, o Options) (TableCheck, error) {
+	tc, err := compareContent(ctx, src, dst, table, onDest, o)
 	if err != nil || !onDest {
 		return tc, err
 	}
@@ -169,7 +169,7 @@ func foreignKeys(ctx context.Context, db *sql.DB, schema, table string) (map[str
 	return out, rows.Err()
 }
 
-func compareContent(ctx context.Context, src, dst Side, table string, onDest bool, level string) (TableCheck, error) {
+func compareContent(ctx context.Context, src, dst Side, table string, onDest bool, o Options) (TableCheck, error) {
 	tc := TableCheck{Name: table, Destination: onDest}
 	sc, err := session(ctx, src.DB)
 	if err != nil {
@@ -190,15 +190,23 @@ func compareContent(ctx context.Context, src, dst Side, table string, onDest boo
 	}
 	defer dc.Close()
 
-	if level == Quick {
+	changed := func() (bool, error) {
+		if o.SourceChanged == nil {
+			return false, nil
+		}
+		return o.SourceChanged(ctx, table)
+	}
+	if o.Level == Quick {
 		if tc.SourceRows, err = count(ctx, sc, src.Database, table); err != nil {
 			return tc, err
 		}
 		if tc.DestRows, err = count(ctx, dc, dst.Database, table); err != nil {
 			return tc, err
 		}
-		tc.Match = tc.SourceRows == tc.DestRows
-		return tc, nil
+		if tc.Match = tc.SourceRows == tc.DestRows; !tc.Match {
+			tc.SourceChanged, err = changed()
+		}
+		return tc, err
 	}
 
 	dstCols, err := columns(ctx, dc, dst.Database, table)
@@ -231,14 +239,17 @@ func compareContent(ctx context.Context, src, dst Side, table string, onDest boo
 		return tc, fmt.Errorf("checksum on destination: %w", err)
 	}
 	tc.SourceRows, tc.DestRows = s.Rows, d.Rows
-	if s.Rows != d.Rows {
-		return tc, nil
-	}
 	if s == d {
 		tc.Content, tc.Match = "identical", true
 		return tc, nil
 	}
-	tc.Content = "different"
+	if s.Rows == d.Rows {
+		tc.Content = "different"
+	}
+	// Where a source that moved on differs says nothing about the copy.
+	if tc.SourceChanged, err = changed(); err != nil || tc.SourceChanged || s.Rows != d.Rows {
+		return tc, err
+	}
 
 	// Narrow it down when the table has a single integer key.
 	key, err := integerKey(ctx, sc, src.Database, table)

@@ -20,6 +20,7 @@ tug [global flags] <command> [arguments] [flags]
 | 0 | Success |
 | 1 | Error |
 | 2 | `plan` or `migrate`: the plan has blockers |
+| 3 | `migrate` or `resume`: copied, but the source changed during the copy, so it is not complete |
 
 `tug verify` exits 1 when the databases differ.
 
@@ -185,7 +186,9 @@ While the source is busier than `--max-load`, the progress shows it, and the sta
 [2/5] extract   ✓  8.2s  683.0 KiB staged, 9723 rows, matches source counts; paused 1× for 8s while the source was busy (up to 40 queries running; limit 10)
 ```
 
-Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers. Ctrl-C while following detaches and exits 0; the migration continues.
+Exit codes: 0 completed and verified; 1 failed (or refused); 2 plan blockers; 3 copied, but the source changed during the copy. Ctrl-C while following detaches and exits 0; the migration continues.
+
+**When the source is still in use,** the copy can't be compared with tables that changed after it began. The migration then ends as `copied`, never `completed`: every other table is verified, and the changed ones are named. That's enough for a rehearsal. For the real move, stop the application's writes and migrate again with `--overwrite`. [How it decides](runner.md#a-source-that-is-still-in-use).
 
 When a migration fails, the message ends with `tug resume <id>`.
 
@@ -199,7 +202,7 @@ Starts a failed or interrupted migration again on its server, keeping what the p
 - **Destination:** each table is kept only if it is identical to the source: every row (checksum), its columns, indexes and foreign keys. Every other table, and every view, is dropped and loaded again whole; triggers, routines and events are recreated, then given back their source `sql_mode`. A half-loaded table is never trusted.
 - **Then** verification runs as at the end of every migration.
 
-It shows where the previous attempt stopped and asks before starting. Refused when the migration completed or is still running, and while a MyDumper or MyLoader of the previous attempt is still working on the server (it names their pids). Fix the cause first: the failed attempt's message says what it was.
+It shows where the previous attempt stopped and asks before starting. Refused when the migration completed, ended as `copied`, or is still running, and while a MyDumper or MyLoader of the previous attempt is still working on the server (it names their pids). Fix the cause first: the failed attempt's message says what it was.
 
 | Flag | Description |
 |---|---|

@@ -37,6 +37,11 @@ type Runner struct {
 	Resume bool
 	prev   *State
 
+	// copyBegan is the source server's clock (UTC) before the dump, and dumped
+	// the rows it holds per table: what a live source is judged by (live.go).
+	copyBegan string
+	dumped    map[string]int64
+
 	// load measures the source's load for throttling (F16); nil when
 	// throttling is off or the load can't be measured.
 	load      *throttle.Monitor
@@ -125,8 +130,8 @@ func (r *Runner) Run(ctx context.Context) error {
 		if err := ReadJSON(filepath.Join(r.Dir, StateFile), &prev); err != nil {
 			return fmt.Errorf("read the previous attempt's state: %w", err)
 		}
-		if prev.Status == StatusCompleted {
-			return errors.New("this migration already completed; there is nothing to resume")
+		if prev.Status == StatusCompleted || prev.Status == StatusCopied {
+			return errors.New("this migration already ended; there is nothing to resume")
 		}
 		r.prev = &prev
 		attempt = max(prev.Attempt, 1) + 1
@@ -157,6 +162,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.state.FinishedAt = &now
 	if err != nil {
 		r.state.Status, r.state.Error = StatusFailed, err.Error()
+	} else if len(r.state.SourceChanged) > 0 {
+		r.state.Status = StatusCopied
 	} else {
 		r.state.Status = StatusCompleted
 	}
@@ -262,6 +269,7 @@ func (r *Runner) extract(ctx context.Context) (string, error) {
 
 func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string, error) {
 	dump := filepath.Join(r.Dir, DumpDir)
+	logPath := filepath.Join(r.Dir, "extract.log")
 	reused, reuse := r.reusableDump()
 	if !reuse {
 		for _, p := range []string{dump, filepath.Join(r.Dir, DumpCompleteFile), filepath.Join(r.Dir, SchemaAdjustedFile)} {
@@ -269,7 +277,10 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 				return "", err
 			}
 		}
-		logPath := filepath.Join(r.Dir, "extract.log")
+		var err error
+		if r.copyBegan, err = SourceTime(ctx, &r.job, r.secrets); err != nil {
+			return "", err
+		}
 		stop := r.watchSize(dump)
 		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, defaultsFD, dump), r.sourceConf, logPath,
 			func(p *os.Process) func() {
@@ -302,6 +313,7 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 		r.mu.Lock()
 		r.state.StagingBytes = dirSize(dump)
 		r.mu.Unlock()
+		r.copyBegan = reused.CopyBegan
 	}
 	if err := CheckDump(&r.job, dump); err != nil {
 		return "", err
@@ -310,13 +322,29 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 	if err != nil {
 		return "", fmt.Errorf("read dump metadata: %w", err)
 	}
+	r.dumped = dumped
 	stopTh := th.Start(ctx)
 	source, err := SourceCounts(ctx, &r.job, r.secrets, th.Wait)
 	stopTh()
 	if err != nil {
 		return "", err
 	}
-	if err := CompareDumpRows(dumped, source); err != nil {
+	matches := "matches source counts"
+	differ, err := CompareDumpRows(dumped, source)
+	if err != nil && !reuse {
+		live, cerr := r.allChanged(ctx, differ)
+		if cerr != nil {
+			return "", cerr
+		}
+		if live {
+			if err := CheckDumpFinished(logPath); err != nil {
+				return "", err
+			}
+			matches = "the source changed meanwhile: " + strings.Join(differ, ", ")
+			err = nil
+		}
+	}
+	if err != nil {
 		if reuse {
 			// Discard it, so the next attempt copies the source afresh.
 			os.Remove(filepath.Join(r.Dir, DumpCompleteFile))
@@ -333,7 +361,7 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 		rows += n
 	}
 	if !reuse {
-		if err := WriteJSON(filepath.Join(r.Dir, DumpCompleteFile), DumpComplete{Attempt: r.state.Attempt, TakenAt: time.Now().UTC(), Rows: rows}); err != nil {
+		if err := WriteJSON(filepath.Join(r.Dir, DumpCompleteFile), DumpComplete{Attempt: r.state.Attempt, TakenAt: time.Now().UTC(), Rows: rows, CopyBegan: r.copyBegan}); err != nil {
 			return "", err
 		}
 	}
@@ -352,7 +380,7 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 	if reuse {
 		return fmt.Sprintf("dump from attempt %d reused (%s, %d rows), still matches source counts", reused.Attempt, human(dirSize(dump)), rows), nil
 	}
-	return fmt.Sprintf("%s staged, %d rows, matches source counts", human(dirSize(dump)), rows), nil
+	return fmt.Sprintf("%s staged, %d rows, %s", human(dirSize(dump)), rows, matches), nil
 }
 
 // mayFreeze returns the check made before freezing MyDumper: a frozen
@@ -473,13 +501,27 @@ func (r *Runner) verify(ctx context.Context) (string, error) {
 }
 
 func (r *Runner) verifyWith(ctx context.Context, th *throttle.Throttle) (string, error) {
-	v, err := RunVerify(ctx, &r.job, r.secrets, th.Wait)
+	v, err := RunVerify(ctx, &r.job, r.secrets, th.Wait, r.sourceChanged)
 	if err != nil {
 		return "", err
 	}
 	r.mu.Lock()
 	r.state.Verify = v
 	r.mu.Unlock()
+	if changed, only := v.OnlySourceChanged(); only {
+		if err := checkChangedTables(v, r.dumped); err != nil {
+			return "", err
+		}
+		r.mu.Lock()
+		r.state.SourceChanged = changed
+		r.mu.Unlock()
+		how := "identical (checksum)"
+		if v.Level == "quick" {
+			how = "with the same number of rows (quick: content not compared)"
+		}
+		return fmt.Sprintf("%d of %d tables %s, all objects present; changed on the source since the copy began, so not verified: %s",
+			len(v.Tables)-len(changed), len(v.Tables), how, strings.Join(changed, ", ")), nil
+	}
 	if !v.Passed {
 		msg := "verification failed: " + v.Describe()
 		if r.job.LockMode == LockNone {

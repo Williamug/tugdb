@@ -40,6 +40,8 @@ type DumpComplete struct {
 	Attempt int       `json:"attempt"`
 	TakenAt time.Time `json:"taken_at"`
 	Rows    int64     `json:"rows"`
+	// CopyBegan is the source server's clock (UTC) just before the dump.
+	CopyBegan string `json:"copy_began,omitempty"`
 }
 
 // reusableDump returns the previous attempt's dump record, if this run

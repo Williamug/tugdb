@@ -43,6 +43,9 @@ type Options struct {
 	// Wait, if set, is called before each table is compared and returns when
 	// the source may be queried again: the migration's throttle (F16).
 	Wait func(context.Context) error
+	// SourceChanged, if set, is asked about each table whose rows differ:
+	// was it modified on the source since the copy was made?
+	SourceChanged func(ctx context.Context, table string) (bool, error)
 }
 
 // Result is the outcome of a comparison.
@@ -74,7 +77,10 @@ type TableCheck struct {
 	// ForeignKeys describes foreign key differences: MyLoader adds them last,
 	// so an interrupted restore can leave a complete table without them.
 	ForeignKeys string `json:"foreign_keys,omitempty"`
-	Match       bool   `json:"match"`
+	// SourceChanged: the rows differ, and the source modified the table after
+	// the copy began, so they can't be compared.
+	SourceChanged bool `json:"source_changed,omitempty"`
+	Match         bool `json:"match"`
 }
 
 // ObjectCheck compares the names of one kind of object. It matches when the
@@ -140,7 +146,7 @@ func Compare(ctx context.Context, src, dst Side, o Options) (*Result, error) {
 					return err
 				}
 			}
-			tc, err := compareTable(gctx, src, dst, t, slices.Contains(dstTables, t), o.Level)
+			tc, err := compareTable(gctx, src, dst, t, slices.Contains(dstTables, t), o)
 			if err != nil {
 				return fmt.Errorf("table %s: %w", t, err)
 			}
@@ -368,6 +374,30 @@ func checkDefiners(ctx context.Context, dst Side, r *Result) error {
 	return nil
 }
 
+// OnlySourceChanged reports whether everything that doesn't match are rows
+// of tables the source modified after the copy began, and names the tables.
+func (r *Result) OnlySourceChanged() ([]string, bool) {
+	if len(r.MissingDefiners) > 0 {
+		return nil, false
+	}
+	for _, o := range r.Objects {
+		if !o.Match {
+			return nil, false
+		}
+	}
+	var tables []string
+	for _, t := range r.Tables {
+		switch {
+		case t.Match:
+		case t.SourceChanged && t.Indexes == "" && t.ForeignKeys == "":
+			tables = append(tables, t.Name)
+		default:
+			return nil, false
+		}
+	}
+	return tables, len(tables) > 0
+}
+
 // Describe summarises what failed, for error messages.
 func (r *Result) Describe() string {
 	var parts []string
@@ -392,6 +422,8 @@ func (t TableCheck) Problem() string {
 	switch {
 	case !t.Destination:
 		return fmt.Sprintf("table %s is missing on the destination", t.Name)
+	case t.SourceChanged && t.Indexes == "" && t.ForeignKeys == "":
+		return fmt.Sprintf("table %s: changed on the source since the copy began (%d rows there now, %d copied), so not verified", t.Name, t.SourceRows, t.DestRows)
 	case t.SourceRows != t.DestRows:
 		return fmt.Sprintf("table %s: %d rows on source, %d on destination", t.Name, t.SourceRows, t.DestRows)
 	case t.Columns != "":

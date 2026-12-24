@@ -335,8 +335,11 @@ func (e *env) followAttempt(ctx context.Context, server *migrate.Server, id stri
 			if st.Status != runner.StatusRunning {
 				e.store.UpdateMigrationStatus(context.WithoutCancel(ctx), id, st.Status, st.FinishedAt)
 				renderResult(e.out, st)
-				if st.Status == runner.StatusFailed {
+				switch st.Status {
+				case runner.StatusFailed:
 					return exitError{code: 1, msg: "migration failed"}
+				case runner.StatusCopied:
+					return exitError{code: 3, msg: "not completed: the source changed during the copy"}
 				}
 				return nil
 			}
@@ -374,6 +377,10 @@ func renderResult(w io.Writer, st *runner.State) {
 	switch st.Status {
 	case runner.StatusCompleted:
 		fmt.Fprintf(w, "\nMigration %s completed.\n", st.ID)
+	case runner.StatusCopied:
+		fmt.Fprintf(w, "\nMigration %s copied, but the source changed during the copy.\n", st.ID)
+		fmt.Fprintf(w, "Not verified, because they changed: %s. Everything else is.\n", strings.Join(st.SourceChanged, ", "))
+		fmt.Fprintln(w, "This is fine for a rehearsal. For the real move, stop the application's writes and migrate again with --overwrite.")
 	case runner.StatusFailed:
 		fmt.Fprintf(w, "\nMigration %s FAILED: %s\n", st.ID, st.Error)
 		fmt.Fprintln(w, "The source was not changed.")
@@ -393,6 +400,8 @@ func renderVerify(w io.Writer, v *verify.Result) {
 	fmt.Fprintf(w, "Verification (%s): ", v.Level)
 	if v.Passed {
 		fmt.Fprintln(w, "passed")
+	} else if _, only := v.OnlySourceChanged(); only {
+		fmt.Fprintln(w, "not possible for every table")
 	} else {
 		fmt.Fprintln(w, "FAILED")
 	}
