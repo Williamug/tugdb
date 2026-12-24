@@ -9,7 +9,7 @@ tug [global flags] <command> [arguments] [flags]
 | Flag | Description |
 |---|---|
 | `--home <dir>` | State folder. Default: `$TUGDB_HOME`, else the OS config folder (`~/Library/Application Support/tugdb`, `~/.config/tugdb`). |
-| `--json` | Print machine-readable JSON instead of text. |
+| `--json` | Print machine-readable JSON instead of text. For `version`, `connection list`, `connection test`, `inspect`, `plan`, `verify`, `status` and `clean`; the other commands ignore it. |
 | `-v`, `--verbose` | Debug logging to stderr. Secrets are never logged. |
 | `-h`, `--help` | Help for any command. |
 
@@ -117,6 +117,8 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `source.privilege.select` | blocker | The source user lacks SELECT |
 | `source.routines_invisible` | blocker | The source user's privileges don't let it see stored routines at all, so the server lists none (F23). A warning when a role may grant it. |
 | `source.routines_unreadable` | blocker | The source user can't read some routine definitions |
+| `source.privilege.roles` | note | A role may grant privileges this check can't see |
+| `source.load` | note | Always, when it can be measured: the queries running on the source now, and the load at which the migration pauses |
 | `source.privilege.show_view` / `.trigger` / `.event` | warning | Views, triggers or events exist but can't be exported |
 | `compat.collation` | blocker | The destination lacks a collation the source uses. For MySQL 8's `utf8mb4_0900_ai_ci` / `utf8mb4_0900_bin` on older MariaDB, the hint lists the options, including `--convert-collations` and what it changes (F28). |
 | `compat.collation_converted` | warning | With `--convert-collations`: which collations will be converted, and what that changes |
@@ -124,6 +126,9 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `compat.downgrade` | warning | The destination is an older version |
 | `destination.privileges` | blocker | The destination user lacks privileges the objects need |
 | `destination.read_only` | blocker | The destination server is read-only |
+| `destination.binlog_routines` | blocker | The destination writes a binary log and doesn't trust function creators, and the destination user lacks SUPER: it can't create the triggers or functions (F31). A warning when a role may grant SUPER. |
+| `destination.binlog_unsafe_functions` | blocker | Under the same setting, functions declared with none of DETERMINISTIC, NO SQL or READS SQL DATA, which even an administrator can't create (F31) |
+| `destination.create_database` | note | The destination database doesn't exist yet and will be created |
 | `destination.not_empty` | warning | The destination database already has tables |
 | `objects.definer_missing` | warning | Objects are owned by accounts missing on the destination |
 | `objects.definer_denied` | warning | The destination user may not create objects for other owners: only `--definers reown` works |
@@ -133,6 +138,7 @@ Output sections: **Blockers**, **Warnings**, **Notes** (each with a hint), **Rec
 | `settings.max_allowed_packet_ok` | note | The destination's limit is smaller than the source's, but the measured largest row fits |
 | `settings.sql_mode_incompatible` | blocker | The source uses a compatibility `sql_mode` (`ORACLE`, `MSSQL`, …) that MySQL 8 removed |
 | `settings.sql_mode_removed` | note | Harmless removed values (`NO_AUTO_CREATE_USER`, …) will be left out |
+| `data.float_precision` | warning | FLOAT columns, which a logical copy keeps to 6 significant digits (F30) |
 | `consistency.non_transactional` | warning | Non-InnoDB tables exist |
 | `chunking.no_key` | warning | Tables without a primary or NOT NULL unique key |
 | `consistency.no_reload` | note | No RELOAD privilege: no global read lock |
@@ -270,7 +276,7 @@ Verification (checksum): FAILED
   table customers: same number of rows, but content differs in id 993–1008
 ```
 
-It runs from your computer, through each connection's SSH tunnel when it has one. Each server computes its own checksums, so only small results cross the network. If the source is still being written to, differences are expected.
+It runs from your computer, through each connection's SSH tunnel when it has one. Each server computes its own checksums, so only small results cross the network. If the source is still being written to, differences are expected. Tables and objects that exist only on the destination are listed, and don't count as a difference.
 
 Exit codes: 0 identical; 1 different (or an error). With `--json`, prints the full result.
 
@@ -308,4 +314,5 @@ Prints the runner's log from the server.
 | `TUGDB_HOME` | State folder |
 | `TUGDB_<NAME>_PASSWORD` | Database password for connection `<NAME>` (capitals; `-` becomes `_`) |
 | `TUGDB_<NAME>_SSH_PASSPHRASE` | SSH key passphrase for connection `<NAME>` |
+| `TUGDB_SSH_KNOWN_HOSTS` | Alternative `known_hosts` file |
 | `TUGDB_SSH_KNOWN_HOSTS` | Alternative `known_hosts` file |

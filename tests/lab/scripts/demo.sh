@@ -78,9 +78,11 @@ pause
 
 title "7. The script again, now with readable routines"
 $LAB baseline dst-mariadb src-cpanel "$SCRIPT_FLAGS" 2>&1 | grep -E "exit code"
-$LAB oracle 13309 | tail -8
+$LAB oracle 13309 2>/dev/null | grep -E "dates_edge|functions|sql_mode|ORACLE"
 story ""
-story "→ IDENTICAL: every row and every object. A script user would declare victory. Now use the app:"
+story "→ myloader reports success, every row count matches, every object is there. A script user would"
+story "  declare victory. But some dates were changed silently (2024-02-30 became 0000-00-00), and the"
+story "  trigger and routines now run under another sql_mode. And when the app is used:"
 run "INSERT INTO orders (id, customer_id, total, status) VALUES (1, 1, 10, 'new')"
 c dst-mariadb mariadb -uroot -proot-pass acct_shop -e "INSERT INTO orders (id,customer_id,total,status) VALUES (1,1,10,'new')" 2>&1 | tail -1
 story ""
@@ -90,8 +92,9 @@ pause
 
 title "What this shows"
 story "• The script needed three non-default flags just to run on cPanel, crashed once, and"
-story "  produced a database that is byte-for-byte identical yet breaks the app."
-story "• tug plan predicted every one of those problems up front, in seconds, without copying data."
-story "• Identical data is not the same as a working migration: TugDB's verification must also check objects."
+story "  then 'succeeded' with changed dates and an app that can't take orders."
+story "• tug plan predicted the crash and the broken trigger up front, in seconds, without copying data."
+story "  tug migrate keeps the dates and the sql_mode."
+story "• Matching rows are not a working migration: TugDB's verification also checks objects and owners."
 story ""
 story "Explore further: tests/lab/README.md"

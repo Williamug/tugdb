@@ -1668,38 +1668,51 @@ The migration execution environment will initially prioritize Linux.
 
 ## 33. Proposed CLI Commands
 
+> **This is the original proposal.** The commands that exist are in the [CLI reference](reference/cli.md). Where they differ from the ones below:
+>
+> | Proposed | In TugDB |
+> |---|---|
+> | `tug connection inspect` | `tug inspect <connection>` |
+> | `tug estimate` | Doesn't exist; `tug plan` checks feasibility but doesn't predict how long a migration takes |
+> | `tug migrate --strategy`, `--compression` | Not options: there is one strategy, and dumps are always compressed with Zstandard |
+> | `tug migrate --resume`, `tug retry` | `tug resume <id>` |
+> | `tug progress` | `tug status <id> --follow` |
+> | `tug verify <id>` | `tug verify <source> <destination>` |
+> | `tug report` | `tug status <id>`, with `--json` for JSON |
+> | Not proposed | `tug clean` |
+
 ### Environment Management
 
 ```bash
-tugdb connection add source
-tugdb connection add destination
+tug connection add source
+tug connection add destination
 
-tugdb connection list
-tugdb connection test source
-tugdb connection inspect source
+tug connection list
+tug connection test source
+tug connection inspect source
 ```
 
 ### Migration Assessment
 
 ```bash
-tugdb inspect source
-tugdb inspect destination
+tug inspect source
+tug inspect destination
 
-tugdb plan source destination
+tug plan source destination
 
-tugdb estimate source destination
+tug estimate source destination
 ```
 
 ### Migration Execution
 
 ```bash
-tugdb migrate source destination
+tug migrate source destination
 ```
 
 ### Advanced Configuration
 
 ```bash
-tugdb migrate source destination \
+tug migrate source destination \
   --strategy logical \
   --workers 4 \
   --compression zstd \
@@ -1709,30 +1722,30 @@ tugdb migrate source destination \
 ### Monitoring
 
 ```bash
-tugdb status
-tugdb status migration-123
-tugdb logs migration-123
-tugdb progress migration-123
+tug status
+tug status migration-123
+tug logs migration-123
+tug progress migration-123
 ```
 
 ### Verification
 
 ```bash
-tugdb verify migration-123
+tug verify migration-123
 ```
 
 ### Recovery
 
 ```bash
-tugdb resume migration-123
-tugdb retry migration-123
+tug resume migration-123
+tug retry migration-123
 ```
 
 ### Reporting
 
 ```bash
-tugdb report migration-123
-tugdb report migration-123 --format json
+tug report migration-123
+tug report migration-123 --format json
 ```
 
 These commands are proposed interfaces and should be finalized during CLI design.
@@ -1740,7 +1753,7 @@ These commands are proposed interfaces and should be finalized during CLI design
 ## 34. Example User Experience
 
 ```text
-$ tugdb migrate production hetzner
+$ tug migrate production hetzner
 
 TugDB Database Migration Engine
 
@@ -1883,7 +1896,7 @@ Mitigation: Build a capability-based architecture with different execution modes
 tugdb/
 │
 ├── cmd/
-│   └── tugdb/
+│   └── tug/
 │       └── main.go
 │
 ├── internal/

@@ -4,6 +4,8 @@
 - **Date:** 2026-12-19
 - **Extends:** spec Part X (§27)
 
+> **As built (2026-12-24):** unit tests run in CI. The integration tests and the lab run locally before a pull request, not in CI. `make test-lab`, `make test-failures`, `make bench`, a nightly run and the Sakila and Employees datasets don't exist; `make lab-e2e` and the [walkthrough](../guides/try-it.md) cover the routes and failures by hand. The release gate's 10 GB migration with a network cut has not been run.
+
 ## Context
 
 TugDB moves the most valuable part of an application: its data. One bug that silently drops rows, mangles text or truncates a number can cost a user their business, and they may not notice for weeks. The tests have to make it *structurally hard* for that kind of bug to ship.

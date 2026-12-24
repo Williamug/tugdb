@@ -86,6 +86,11 @@ internal/database/        engine-neutral inventory types
 internal/database/mysql/  MySQL + MariaDB adapter
 internal/engines/         external tool detection
 internal/planner/         assessment rules (pure, no I/O)
+internal/migrate/         controller: where the runner goes, deploying and following it
+internal/remote/          SSH commands and uploads
+internal/runner/          the server side: stages, MyDumper/MyLoader, resume
+internal/throttle/        source load and when to pause
+internal/verify/          row checksums and object comparison
 internal/state/sqlite/    state database and schema migrations
 tests/lab/                Docker test lab, seed generator, oracle, demo
 docs/                     guides, reference, decisions, spikes

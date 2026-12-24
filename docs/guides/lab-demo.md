@@ -98,21 +98,31 @@ Every row arrived, so row counts look perfect. But the view was left behind as a
 
 The hosting provider grants `acct_user` permission to read routine definitions (one of the options in plan's hint). `tug plan` now passes. The owner warning is still there.
 
-### 7. The script again: identical, and still broken
+### 7. The script again: complete, and still broken
 
 ```
-ORACLE: IDENTICAL
+myloader exit code: 0
+dates_edge         7       7       DATA DIFFERS
+functions     identical (1)
+sql_mode      DIFFER: trigger orders_bi A="" B="ERROR_FOR_DIVISION_BY_ZERO,…"
+ORACLE: DIFFERENT
 $ INSERT INTO orders (…) VALUES (…)
 ERROR 1449 (HY000): The user specified as a definer ('acct_olddev'@'localhost') does not exist
 ```
 
-Every row and every object is now byte-for-byte identical. A script user would call it done. But the app can't take new orders: the trigger on `orders` belongs to an account that doesn't exist on the VPS. `tug plan` warned about exactly this in step 4.
+MyLoader reports success, every row count matches and every object is there. A script user would call it done. Three things are wrong:
+
+- **The app can't take new orders:** the trigger on `orders` belongs to an account that doesn't exist on the VPS. `tug plan` warned about exactly this in step 4.
+- **Dates changed silently:** `2024-02-30`, which the source had stored, became `0000-00-00` (F26).
+- **The trigger and routines run under other SQL rules** than on cPanel (F27).
+
+`tug migrate` prevents the last two on its own, and asks you to decide about the first.
 
 ## What it shows
 
 1. The usual approach needs insider knowledge just to run on shared hosting, and still fails in ways that are easy to miss.
-2. `tug plan` predicted every one of these problems before any data moved.
-3. **Identical data isn't the same as a working migration.** TugDB's verification (Phase 3) must check that objects work, not just that rows match.
+2. `tug plan` predicted the missing routines and the broken trigger before any data moved. `tug migrate` handles the dates and `sql_mode`.
+3. **Matching rows aren't the same as a working migration.** So `tug migrate` makes you choose who owns such objects, and its verification checks that every owner exists on the destination and that each object kept its `sql_mode`, not just that rows match.
 
 ## Explore on your own
 

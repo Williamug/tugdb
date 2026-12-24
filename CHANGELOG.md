@@ -17,6 +17,10 @@ Found by testing the concerns of a full code review in the lab.
 
 For a source with binary logging, `plan` said "live sync arrives with CDC support" and "available in a later release". Live migration is built only if people ask for it (ADR 0002). `plan` now says that the copy is offline and that writes must stop for the real move.
 
+### Docs checked against the program
+
+Every page was compared with the code and the commands' help, and the walkthrough was run again from start to end. Added: six missing `plan` checks in the CLI reference, a clean-up step, and "As built" notes where the decision records describe something that was built differently or not at all. Corrected: what a pause does on a source with MyISAM tables, which commands take `--json`, the end of the lab demo, which called a copy with changed dates identical, and text from before resume and verification existed.
+
 ### `tug clean` deletes the dumps failed migrations leave
 
 A failed migration keeps its dump on the server for `tug resume`, and nothing ever deleted it: a full copy of the data, for good. `tug clean` lists what past migrations left on their servers; `tug clean <id>` and `tug clean --all` delete it after asking. Logs and history stay, `tug resume` still works, and nothing that is still running is touched.

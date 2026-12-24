@@ -14,7 +14,7 @@ For a guided tour, start with the [lab demo](lab-demo.md).
 | `make lab-seed` | Recreate the test data on both sources. Size ≈ 19 MB + 1.6 MB × `SCALE` (measured): `SCALE=50` ≈ 100 MB, `SCALE=600` ≈ 1 GB. |
 | `make lab-demo` | The narrated demo. `PAUSE=1` to step through. |
 | `make lab-baseline` | Run the "20-line script" migration on the VPS. Options: `DST=dst-mariadb\|dst-mysql`, `VIA=src-cpanel\|toxiproxy`, `EXTRA="mydumper flags"`. |
-| `make lab-connect` | Build `tug` and register the lab connections `cpanel`, `vps-mariadb`, `vps-mysql`. |
+| `make lab-connect` | Build `tug` and register the lab connections `cpanel`, `vps-mariadb`, `vps-mysql`. If the registered ones point at another folder (the project was moved), all of them are replaced; run `mysql8-app` again for step 11's. |
 | `make lab-reset` | Back to the story's start: cPanel user can't read routine code (F17), destinations emptied. |
 | `make lab-e2e` | Registers connections, applies the routine fix, then a real `tug migrate` from cPanel through the runner on the VPS, then the oracle. `DST=vps-mariadb` (default) or `vps-mysql` (also applies `fix-packet`). |
 | `make lab-oracle` | Compare the cPanel source with a destination. `PORT=13309` (MariaDB, default) or `13308` (MySQL). |
@@ -118,7 +118,7 @@ It was validated before being trusted:
 2. The same seed on MariaDB 10.6 and MySQL 8.0: identical (no false alarms across engines).
 3. One changed character, one changed byte in a table with no key, and one changed JSON value: all three detected.
 
-**What it doesn't check:** whether objects *work*. Step 7 of the demo shows a byte-identical database whose trigger fails because its owner is missing. TugDB's own verification must cover that ([failure F6](../decisions/0001-beat-the-script.md)).
+**What it doesn't check:** whether objects *work*. Step 7 of the demo shows a copy with every object in place whose trigger fails because its owner is missing; the oracle doesn't compare owners. TugDB's own verification covers that case: it fails when an owner is missing ([failure F6](../decisions/0001-beat-the-script.md)).
 
 ## Experiments
 
@@ -157,7 +157,7 @@ Write down what you find in a spike document under `docs/spikes/`, and add new f
 | `tests/lab/toxiproxy.json` | The fault-injection proxy |
 | `tests/lab/cmd/seed/` | Test data generator |
 | `tests/lab/cmd/oracle/` | Independent comparison |
-| `tests/lab/scripts/lab.sh` | Lab commands (`up`, `seed`, `baseline`, `oracle`, `chaos`, `shell`, `tug`, `down`) |
+| `tests/lab/scripts/lab.sh` | Lab commands: each function in it is a command (`lab.sh <command>`), listed above |
 | `tests/lab/scripts/demo.sh` | The narrated demo |
 | `tests/lab/.secrets/` | SSH key, known_hosts and the lab's TugDB state (git-ignored, recreated by `make lab-up`) |
 

@@ -4,6 +4,8 @@
 - **Date:** 2026-12-19
 - **Amends:** spec §9 (scope) and §26 (phases)
 
+> **As built (2026-12-24):** there is no native fallback: MyDumper/MyLoader 1.0+ is required on the server. A failed step isn't retried on its own; `tug resume` continues it.
+
 ## Context
 
 The spec plans seven phases: research, CLI, logical engine, reliability, performance, CDC/live migration, dashboard and PostgreSQL. Each later phase is a product in itself. Live migration through binary logs needs correct transaction ordering, DDL handling and lag control, and its failure modes are worse than those of an offline copy. Physical backups only work where both servers are fully controlled. PostgreSQL doubles the adapter, verification and test surface.

@@ -65,7 +65,7 @@ A migration reads the whole source, which can slow a busy production site down (
 
 **A pause of MyDumper lasts a minute at most;** then it works for at least 10 seconds. Its open transaction holds metadata locks, so an `ALTER TABLE` on the source would wait for it, with every query on that table queued behind.
 
-**If the runner is killed, MyDumper is killed with it** (`PR_SET_PDEATHSIG`), frozen or not, which releases its locks.
+**If the runner is killed, MyDumper and MyLoader are killed with it** (`PR_SET_PDEATHSIG`), frozen or not, which releases its locks.
 
 **Not used: MyDumper's `--throttle`.** It only lengthens the sleep between its queries, by microseconds, and a dump streams each table through few long queries: under three times the limit, extraction took 0.7 s instead of 0.5 s, and its log never mentioned it.
 
@@ -84,17 +84,17 @@ A migration reads the whole source, which can slow a busy production site down (
 
 Why a whole table and not the chunk: MyLoader's own `--resume` replays whole files from a list, and a file that was half loaded would be loaded twice. A table is the smallest unit TugDB can prove complete with a checksum. MyLoader adds a table's secondary indexes after its rows and foreign keys last, so a table with every row can still be incomplete: that's why indexes and foreign keys are part of the comparison.
 
-A crashed runner can leave MyDumper or MyLoader running on its own. `tug resume` lists processes named `mydumper*` / `myloader*` (MyLoader renames itself `myloader_loader`) whose arguments name the run folder, and refuses while any are alive.
+A runner before v1.0.0-rc.3 could leave MyDumper or MyLoader running on its own when it was killed. `tug resume` lists processes named `mydumper*` / `myloader*` (MyLoader renames itself `myloader_loader`) whose arguments name the run folder, and refuses while any are alive; `tug clean` leaves such a migration alone.
 
 ## Stages and success rules
 
 | Stage | What | Fails when |
 |---|---|---|
-| preflight | MyDumper/MyLoader present and ≥ 1.0; both databases reachable **from the server**; free disk | Tools missing or too old; a database unreachable; free space under 25% of the source size (warns under 100%) |
+| preflight | MyDumper/MyLoader present and ≥ 1.0; both databases reachable **from the server**; not the same database; free disk | Tools missing or too old; a database unreachable; both connections lead to one database; free space under 25% of the source size (warns under 100%) |
 | extract | MyDumper: data chunked by file size, zstd, triggers + routines + events. Its session `sql_mode` is fixed (see restore), so the dump never carries values MySQL 8 removed (F18). Lock options follow the source (F24): `--skip-ddl-locks` on MySQL without BACKUP_ADMIN, `--no-trx-tables` with non-InnoDB tables under a lock. | A `CRITICAL` line; exit code other than 0/1; no metadata file; a table's schema file missing; triggers/routines expected but absent; **row counts in the dump metadata differ from exact counts on the source** ([unless the source changed](#a-source-that-is-still-in-use)); the dump's largest statement (`max-statement-size`) is bigger than the destination's `max_allowed_packet`, in which case nothing has been written to the destination yet |
 | restore | MyLoader into the destination database, `--drop-table` with `--overwrite`, `--skip-definer` with `--definers reown`. Data is dumped and restored under a fixed `sql_mode` that keeps every stored value (F26). Then each trigger, routine and event whose `sql_mode` differs from the source's is recreated under the source's (F27). MySQL → MariaDB: before MyLoader, the dump's schema files (never data files) are adjusted: `ENCRYPTION='N'` removed, and MySQL's `utf8mb4_0900_ai_ci` connection collation of views, triggers and routines replaced by `utf8mb4_unicode_520_nopad_ci` if the destination lacks it (F25). With `--convert-collations`, table and column collations are converted the same way (F28). When the schema was adjusted, MyLoader's own comparison with MyDumper's schema checksums is skipped (`--checksum skip`): the definitions differ on purpose, and TugDB's verification checks the result. The restore is written to the destination's binary log (`--enable-binlog`), so an ordinary destination user can run it and replicas get the data (F29). The stage output lists what changed. | A `CRITICAL` line or any non-zero exit. Known causes (too-large rows, rejected `sql_mode`, missing owners, a duplicate key after a collation conversion) are explained in plain words. An object that can't be recreated under its source mode is put back and the stage fails. |
-| verify | Lists of tables, views, triggers, procedures, functions, events, foreign keys; every DEFINER exists on the destination; per table, its columns, indexes and foreign keys, the row count and a **checksum of every row** (see below). With `--verify quick`, exact `COUNT(*)` instead of checksums. Tables are compared in parallel (`--workers`). | Any difference ([unless the source changed](#a-source-that-is-still-in-use)); or routines the source user can't see (F23) |
-| cleanup | Delete `dump/` | — |
+| verify | Lists of tables, views, triggers, procedures, functions, events, foreign keys; every DEFINER exists on the destination; per table, its columns, indexes and foreign keys, the row count and a **checksum of every row** (see below). With `--verify quick`, exact `COUNT(*)` instead of checksums. Tables are compared in parallel (`--workers`). | Any difference ([unless the source changed](#a-source-that-is-still-in-use)); or routines the source user can't see (F23). Tables and objects only the destination has are listed, not a failure |
+| cleanup | Delete `dump/` and `tmp/`, unless `--keep-staging`. Also after a migration that ends as `copied`. Skipped after a failure: see [`tug clean`](cli.md#tug-clean-migration-id). | — |
 
 Exit codes alone are never trusted (F20). In the lab, a MyDumper stopped mid-run exited cleanly and wrote a metadata file, with 8% of the rows. The row-count comparison is what caught it.
 
