@@ -15,6 +15,7 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 | Look up a command or flag | [CLI reference](reference/cli.md) |
 | Understand what runs on the server | [How the runner works](reference/runner.md) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) |
+| See how it holds up on 63 million rows, with crashes and network cuts | [The 10 GB test report](reports/10gb-lab-test.md) |
 
 ## Building TugDB
 
