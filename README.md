@@ -32,7 +32,7 @@ TugDB is built around a **catalogue of 31 such failures**, each found in researc
 
 1. **`tug plan`** inspects both servers (metadata only, never your data) and lists blockers, warnings and notes, each with what to do about it. It then recommends a strategy.
 2. **`tug migrate`** runs the plan again, shows a summary and asks before starting. It then starts a runner on the destination's server over SSH. The data goes from server to server; your laptop only follows progress, and can sleep or disconnect without stopping the migration.
-3. **Verification** compares the source and the copy: the lists of views, triggers, routines and events, their owners and `sql_mode`, the exact row counts, and a checksum of **every row's content**. The migration only counts as completed if everything matches. `tug verify` runs the same check on its own at any time.
+3. **Verification** compares the source and the copy: the lists of views, triggers, routines and events, their owners and `sql_mode`, the exact row counts, and a checksum of **every row's content**. The migration only counts as completed if everything matches. If the site was still writing, the tables that changed are named and it ends as `copied` instead: enough for a rehearsal, not for the move. `tug verify` runs the same check on its own at any time.
 
 ## What it looks like
 
@@ -77,14 +77,15 @@ A selection; [ADR 0001](docs/decisions/0001-beat-the-script.md) has all 31 with 
 |---|---|
 | A row or statement larger than the destination's `max_allowed_packet` | `plan` measures the largest row and blocks with exact sizes; the runner re-checks the real dump before restoring |
 | Routines the migration user can't see or can't read | `plan` blocks and names the grant to add |
-| Views, triggers and routines owned by accounts missing on the destination | `migrate` makes you choose: re-own them, or keep the owners you create yourself |
+| Views, triggers and routines owned by accounts missing on the destination, or that the destination user may not create for others | `migrate` makes you choose: re-own them, or keep the owners you create yourself |
+| Source and destination are the same database under two names | `plan` blocks, and the runner checks again: overwriting would replace the source's own tables |
 | Dates and values the source accepted but a strict destination would change | Data is copied under a `sql_mode` that keeps every stored value |
 | Triggers and routines losing the `sql_mode` they were created with | Each is recreated under its original mode, then verified |
 | No consistent snapshot possible (no RELOAD privilege plus MyISAM tables) | Said plainly in `plan`, in the summary before starting and in the result |
 | MySQL 8 → MariaDB schema differences (`ENCRYPTION`, MySQL 8 collations) | The dump's schema is adjusted; tables in MySQL 8's default collation are converted on request (`--convert-collations`), with the differences stated |
 | Rows present but different | A checksum of every row on both servers, narrowed to key ranges so the report says where |
 | `FLOAT` values rounded to 6 digits by every logical dump | `plan` names the columns before anything is copied; verification compares them at the precision a copy keeps, and `DOUBLE` exactly |
-| Copying slows a busy production site down | The runner pauses its work on the source while it runs more than `--max-load` queries (its own not counted), and says so |
+| Copying slows a busy production site down | The runner pauses its work on the source while it runs more than `--max-load` queries (its own not counted), and says so. It never pauses in a way that would block the site's own writes |
 | A server crash or kill halfway | `tug resume` keeps every table proven identical (rows, indexes, foreign keys) and reloads only the rest, reusing the dump if the source hasn't changed |
 | The dump tool exiting "successfully" with part of the data | Row counts in the dump are checked against the source before restoring |
 
@@ -143,9 +144,9 @@ Every command, flag and check: [CLI reference](docs/reference/cli.md).
 
 ## Security, built in
 
-- **Passwords:** they live in the OS credential store (or an environment variable). They are never written to files, never accepted as flag values, and never put in process arguments or logs.
+- **Passwords:** they live in the OS credential store (or an environment variable). They are never written to files on your computer, never accepted as flag values, and never put in process arguments or logs.
 - **Data path:** data travels from server to server and never through your computer.
-- **On the server:** the runner deletes the passwords it was handed as soon as it has read them.
+- **On the server:** the runner deletes the passwords it was handed as soon as it has read them, before it copies anything. A failed migration keeps its dump there for `tug resume`; `tug clean` deletes it.
 - **SSH host keys:** always verified; unknown or changed keys are refused.
 - **Read-only steps:** `inspect`, `plan` and `verify` only read. `migrate` only reads the source, and refuses to overwrite existing tables unless you pass `--overwrite`.
 

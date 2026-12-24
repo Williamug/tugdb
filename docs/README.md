@@ -1,8 +1,8 @@
 # TugDB documentation
 
-TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB databases between servers. It inspects both sides, says up front what will go wrong, and later migrates and verifies the result.
+TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB databases between servers. It inspects both sides, says up front what will go wrong, copies the data on a server, and verifies every row.
 
-**Status:** v1 complete: planning, migration through a runner on the server, row-by-row verification, resume and throttling, for MySQL and MariaDB.
+**Status:** every v1 feature is built (planning, migration through a runner on the server, row-by-row verification, resume and throttling, for MySQL and MariaDB) and in release candidates, waiting for tests on real hosting.
 
 ## Start here
 
@@ -29,11 +29,11 @@ TugDB (pronounced "tug D-B"; the command is `tug`) moves MySQL and MariaDB datab
 
 ## Decisions
 
-Decision records override the original spec where they differ.
+Decision records override the original spec where they differ. Where the program ended up different from a decision, the record has an "As built" note.
 
 | ADR | Decision |
 |---|---|
-| [0001](decisions/0001-beat-the-script.md) | TugDB must beat a 20-line script. The **failure catalogue** (F1–F29) defines its value. |
+| [0001](decisions/0001-beat-the-script.md) | TugDB must beat a 20-line script. The **failure catalogue** (F1–F31) defines its value. |
 | [0002](decisions/0002-v1-scope.md) | v1 is Phases 0–3. Live migration, physical backups, the dashboard and PostgreSQL wait until users ask. |
 | [0003](decisions/0003-execution-placement.md) | Migrations run in a detached **runner** on a server (the destination by default), never through the laptop unless asked. |
 | [0004](decisions/0004-testing-strategy.md) | Correctness is judged by an **independent oracle**, on hostile data, in a local lab. |
@@ -51,5 +51,5 @@ Decision records override the original spec where they differ.
 | 0 | Research spikes (SP-01 … SP-10) | SP-08 first pass done |
 | 1 | CLI foundation: connections, inspect, plan | ✅ Done |
 | 2 | Logical migration through the runner | ✅ Done |
-| 3 | Resume, checksum verification, throttling | ✅ Done (v1.0.0) |
+| 3 | Resume, checksum verification, throttling | ✅ Done |
 | 4+ | Performance, live migration, dashboard, PostgreSQL | Only if users ask (ADR 0002) |

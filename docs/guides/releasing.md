@@ -22,7 +22,7 @@ Windows isn't packaged: the CLI builds, but has never been tested there (SSH age
 ## Steps
 
 1. **Everything for the release is merged into `develop`, with CI green.** The lab passes: `go test -race ./...`, `make lab-e2e DST=vps-mariadb` and `DST=vps-mysql`, the try-it steps.
-2. **Release notes:** `docs/releases/<version>.md`, with absolute links pinned to the tag (relative links don't work on the release page), and the CHANGELOG's "Unreleased" headings for the release's changes become `<version>`.
+2. **Release notes:** `docs/releases/<version>.md`, with absolute links pinned to the tag (relative links don't work on the release page), and the CHANGELOG's "Unreleased" headings for the release's changes become `<version>`. Update the version in the README's status, the [real-migration guide](first-real-migration.md) (status and step 1) and [troubleshooting](../troubleshooting.md) (the install row).
 3. **Merge `develop` into `main`** (pull request).
 4. **Tag `main`:** `git tag -a v1.0.0 -m "TugDB v1.0.0" && git push origin v1.0.0`.
 5. **Build from the tag** with a clean working tree: `make release VERSION=v1.0.0`. The script refuses uncommitted changes.

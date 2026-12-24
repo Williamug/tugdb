@@ -4,6 +4,14 @@
 - **Date:** 2026-12-19
 - **Resolves:** the open question in spec §12 (agent "optional") and §26 Phase 2 ("direct transfer")
 
+> **As built (2026-12-24):** the decision stands: a detached runner on the destination's server, else the source's. [How the runner works](../reference/runner.md) describes it. Not built:
+> - `--runner` (a relay host, or `local`). Without SSH on either side, TugDB refuses.
+> - `--stream`. The dump is always staged on disk.
+> - The fallback to `mysqldump`, and install commands per distribution. Preflight points to MyDumper's releases.
+> - Planning from the runner. `plan` reads each database through its connection's SSH tunnel, and preflight checks again from the server.
+>
+> Different: the runner starts with `setsid nohup`, keeps its state in `state.json` rather than SQLite, deletes the passwords as soon as it has read them rather than at the end, and resumes by table.
+
 ## Context
 
 The spec promises that data does not pass through the developer's computer (§5, §26 Phase 0 exit criteria). That means MyDumper/MyLoader must run **on a server**, not on the laptop where `tug` is typed. The spec doesn't say which server, how the process gets there, or what happens when the laptop disconnects.
