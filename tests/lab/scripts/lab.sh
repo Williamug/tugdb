@@ -116,14 +116,20 @@ tug() {
   "$(pwd)/bin/tug" "$@"
 }
 
-# connect registers the lab connections that are not registered yet. (A
-# connection used by a recorded migration can't be removed, so existing ones
-# are kept as they are.)
+# connect registers the lab connections that are not registered yet. If they
+# point at another copy of this folder (it was moved or renamed), they are
+# registered again; the lab's migration history stays.
 connect() {
   local key="$SECRETS/id_ed25519" via=(--ssh-host 127.0.0.1 --ssh-port 2222 --ssh-user deploy)
   local have
   have="$(tug connection list 2>/dev/null | awk 'NR>1 {print $1}')"
   say "Registering the lab connections (all reached through the VPS over SSH)"
+  if [ -n "$have" ] && ! tug connection list --json | grep -qF "\"$(cd "$SECRETS" && pwd)/id_ed25519\""; then
+    echo "The registered ones use a key in another folder; replacing them."
+    local n
+    for n in $have; do tug connection remove "$n" --force; done
+    have=""
+  fi
   add() {
     if grep -qx "$1" <<<"$have"; then echo "Connection \"$1\" already registered."; return; fi
     tug connection add "$@" "${via[@]}" --ssh-key "$key"

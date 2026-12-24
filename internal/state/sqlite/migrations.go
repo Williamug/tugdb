@@ -14,7 +14,7 @@ import (
 // this record remembers where to find it.
 type Migration struct {
 	ID          string
-	Source      string // connection names
+	Source      string // connection names; the connections may have been removed since
 	Destination string
 	Strategy    string
 	Status      string
@@ -44,8 +44,8 @@ func (s *Store) CreateMigration(ctx context.Context, m *Migration) error {
 	}
 	now := time.Now().UTC()
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO migrations (id, name, source_connection_id, destination_connection_id, strategy, status, configuration, started_at, created_at, updated_at)
-		VALUES (?, '', (SELECT id FROM connections WHERE name = ?), (SELECT id FROM connections WHERE name = ?), ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO migrations (id, name, source, destination, strategy, status, configuration, started_at, created_at, updated_at)
+		VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Source, m.Destination, m.Strategy, m.Status, string(cfg), ts(m.StartedAt), now.Format(tsLayout), now.Format(tsLayout))
 	if err != nil {
 		return fmt.Errorf("record migration: %w", err)
@@ -63,7 +63,7 @@ func (s *Store) UpdateMigrationStatus(ctx context.Context, id, status string, co
 
 // GetMigration loads one migration.
 func (s *Store) GetMigration(ctx context.Context, id string) (*Migration, error) {
-	m, err := scanMigration(s.db.QueryRowContext(ctx, selectMigration+" WHERE m.id = ?", id))
+	m, err := scanMigration(s.db.QueryRowContext(ctx, selectMigration+" WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("migration %q: %w", id, ErrNotFound)
 	}
@@ -72,7 +72,7 @@ func (s *Store) GetMigration(ctx context.Context, id string) (*Migration, error)
 
 // ListMigrations returns migrations, newest first.
 func (s *Store) ListMigrations(ctx context.Context) ([]*Migration, error) {
-	rows, err := s.db.QueryContext(ctx, selectMigration+" ORDER BY m.created_at DESC")
+	rows, err := s.db.QueryContext(ctx, selectMigration+" ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -89,10 +89,8 @@ func (s *Store) ListMigrations(ctx context.Context) ([]*Migration, error) {
 }
 
 const selectMigration = `
-	SELECT m.id, s.name, d.name, m.strategy, m.status, m.configuration, m.started_at, m.completed_at, m.created_at, m.updated_at
-	FROM migrations m
-	JOIN connections s ON s.id = m.source_connection_id
-	JOIN connections d ON d.id = m.destination_connection_id`
+	SELECT id, source, destination, strategy, status, configuration, started_at, completed_at, created_at, updated_at
+	FROM migrations`
 
 func scanMigration(r scanner) (*Migration, error) {
 	var (

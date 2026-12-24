@@ -12,9 +12,12 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/williamug/tugdb/internal/app"
 	"github.com/williamug/tugdb/internal/connection"
 	"github.com/williamug/tugdb/internal/database/mysql"
+	"github.com/williamug/tugdb/internal/runner"
 	"github.com/williamug/tugdb/internal/secrets"
+	"github.com/williamug/tugdb/internal/state/sqlite"
 )
 
 func newConnectionCmd(e *env) *cobra.Command {
@@ -204,20 +207,50 @@ func newConnTestCmd(e *env) *cobra.Command {
 }
 
 func newConnRemoveCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:     "remove <name>",
 		Aliases: []string{"rm"},
 		Short:   "Remove a registered connection and its stored secrets (the database itself is untouched)",
-		Args:    cobra.ExactArgs(1),
+		Long: `Remove a registered connection and its stored secrets. The database itself is
+untouched, and past migrations stay in "tug status".
+
+Refused while a migration that uses the connection is running, as last seen
+from this computer: following it goes through that connection.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := e.store.DeleteConnection(cmd.Context(), args[0]); err != nil {
+			ctx, name := cmd.Context(), args[0]
+			if !force {
+				list, err := e.store.ListMigrations(ctx)
+				if err != nil {
+					return err
+				}
+				if ids := runningWith(list, name); len(ids) > 0 {
+					return fmt.Errorf("connection %q is used by a migration last seen running: %s. Check it with %s status <id>, which also updates what this computer knows. If its server is gone, pass --force",
+						name, strings.Join(ids, ", "), app.Binary)
+				}
+			}
+			if err := e.store.DeleteConnection(ctx, name); err != nil {
 				return err
 			}
-			e.deleteSecrets(args[0])
-			fmt.Fprintf(e.out, "Connection %q removed.\n", args[0])
+			e.deleteSecrets(name)
+			fmt.Fprintf(e.out, "Connection %q removed.\n", name)
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "remove it even if a migration that uses it was last seen running")
+	return cmd
+}
+
+// runningWith lists the migrations last seen running that use a connection.
+func runningWith(list []*sqlite.Migration, name string) []string {
+	var ids []string
+	for _, m := range list {
+		if m.Status == runner.StatusRunning && (m.Source == name || m.Destination == name) {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 func (e *env) saveSecrets(name string, sec mysql.Secrets) error {

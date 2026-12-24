@@ -71,13 +71,11 @@ func (s *Store) ListConnections(ctx context.Context) ([]*connection.Connection, 
 	return out, rows.Err()
 }
 
-// DeleteConnection removes a connection by name.
+// DeleteConnection removes a connection by name. Records of migrations that
+// used it stay.
 func (s *Store) DeleteConnection(ctx context.Context, name string) error {
 	res, err := s.db.ExecContext(ctx, "DELETE FROM connections WHERE name = ?", name)
 	if err != nil {
-		if strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-			return fmt.Errorf("connection %q is used by recorded migrations", name)
-		}
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

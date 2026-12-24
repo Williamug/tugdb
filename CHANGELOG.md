@@ -13,6 +13,10 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### `tug connection remove` works after a migration
+
+A connection used by any migration could never be removed, so its password stayed in the keychain, and the guide's clean-up step failed. Migration records now keep the connections' names instead of references to them. History stays in `tug status`; existing state is upgraded on the first run, after which an older `tug` can't record migrations in it. Removal is refused while a migration that uses the connection was last seen running, unless `--force` is given. `make lab-connect` now refreshes the lab's connections.
+
 ### A rehearsal works while the site is online
 
 The guide recommends a rehearsal on the live site, but any new row made it fail. A migration whose only differences are tables the source changed after the copy began now ends as **`copied`** (exit code 3), names those tables and verifies the rest. It never counts as `completed`. The evidence is the source's own record of when each table changed; without it, a difference still fails. Changed tables are also no longer searched for differing rows, which took minutes on large ones.
