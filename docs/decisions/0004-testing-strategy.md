@@ -4,7 +4,7 @@
 - **Date:** 2026-12-19
 - **Extends:** spec Part X (§27)
 
-> **As built (2026-12-24):** unit tests run in CI. The integration tests and the lab run locally before a pull request, not in CI. `make test-lab`, `make test-failures`, `make bench`, a nightly run and the Sakila and Employees datasets don't exist; `make lab-e2e` and the [walkthrough](../guides/try-it.md) cover the routes and failures by hand. The release gate's 10 GB migration with a network cut has not been run.
+> **As built (2026-12-24):** unit tests run in CI. The integration tests and the lab run locally before a pull request, not in CI. `make test-lab`, `make test-failures`, `make bench`, a nightly run and the Sakila and Employees datasets don't exist; `make lab-e2e` and the [walkthrough](../guides/try-it.md) cover the routes and failures by hand. The release gate's 10 GB migration was run by hand on 2026-12-24 in the lab (10.46 GB, 63 million rows, MariaDB 10.6 to 11.4): it survived killed runners, a cut network and a dead one, and the oracle found both databases identical. It found two bugs, fixed before v1.0.0-rc.3.
 
 ## Context
 

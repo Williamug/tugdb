@@ -163,3 +163,30 @@ func TestMaxPause(t *testing.T) {
 		t.Errorf("paused again after %s, want at least MinWork", d)
 	}
 }
+
+// hangingLoader reports a busy server once, then never answers.
+type hangingLoader struct{ asked atomic.Int64 }
+
+func (h *hangingLoader) Load(ctx context.Context) (int, error) {
+	if h.asked.Add(1) == 1 {
+		return 100, nil
+	}
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+// A connection that dies during a pause must not make the pause endless.
+func TestPauseEndsWhenTheServerStopsAnswering(t *testing.T) {
+	var resumed atomic.Bool
+	th := &Throttle{Loader: &hangingLoader{}, Limit: 10, Poll: time.Millisecond, Timeout: 10 * time.Millisecond,
+		OnResume: func() { resumed.Store(true) }}
+	stop := th.Start(context.Background())
+	defer stop()
+	for range 200 {
+		if resumed.Load() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("still paused")
+}

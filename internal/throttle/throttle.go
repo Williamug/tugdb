@@ -96,6 +96,10 @@ type Throttle struct {
 	// resumes (default 3), so that one quiet second doesn't restart it.
 	Poll time.Duration
 	Calm int
+	// Timeout limits one measurement (default 10s). Without it, a dead
+	// connection would hold the measurement, and with it a pause, for as long
+	// as the system waits for the other end.
+	Timeout time.Duration
 	// OnPause and OnResume are called when work should stop and start again
 	// (e.g. to freeze and continue a process); OnChange reports the pause
 	// for display: paused with the load, or resumed.
@@ -133,6 +137,9 @@ func (t *Throttle) Start(ctx context.Context) (stop func()) {
 	if t.Calm == 0 {
 		t.Calm = 3
 	}
+	if t.Timeout == 0 {
+		t.Timeout = 10 * time.Second
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -142,7 +149,9 @@ func (t *Throttle) Start(ctx context.Context) (stop func()) {
 		tick := time.NewTicker(t.Poll)
 		defer tick.Stop()
 		for {
-			load, err := t.Loader.Load(ctx)
+			mctx, release := context.WithTimeout(ctx, t.Timeout)
+			load, err := t.Loader.Load(mctx)
+			release()
 			t.mu.Lock()
 			if err != nil {
 				// Never pause on a failed measurement.
@@ -216,6 +225,16 @@ func (t *Throttle) resume(load int) {
 	if t.OnChange != nil {
 		t.OnChange(false, load)
 	}
+}
+
+// Paused reports whether work is held back right now.
+func (t *Throttle) Paused() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.paused
 }
 
 // Wait returns once work may go on: at once unless paused.
