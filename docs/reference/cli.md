@@ -77,7 +77,11 @@ Connects and prints the server version and how long it took.
 
 ## `tug connection remove <name>` (alias `rm`)
 
-Removes the connection and its stored secrets. The database itself is not touched.
+Removes the connection and its stored secrets. The database itself is not touched, and past migrations stay in `tug status`. To look at such a migration on its server again (`tug status <id>`, `tug logs`, `tug resume`), add the connection back under the same name.
+
+| Flag | Description |
+|---|---|
+| `--force` | Remove it even if a migration that uses it was last seen running. Without it, that is refused: following the migration goes through the connection. `tug status <id>` updates what this computer knows. |
 
 ---
 

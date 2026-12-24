@@ -441,6 +441,9 @@ func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
 // runnerServer reconnects to the server a recorded migration runs on.
 func (e *env) runnerServer(ctx context.Context, m *sqlite.Migration) (*migrate.Server, error) {
 	via, err := e.store.GetConnection(ctx, m.Config.RunnerVia)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return nil, fmt.Errorf("%s ran on %s, reached through connection %q, which has been removed. Add it again under the same name to reach that server", m.ID, m.Config.RunnerHost, m.Config.RunnerVia)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("runner connection: %w", err)
 	}

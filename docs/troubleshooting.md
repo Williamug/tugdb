@@ -12,7 +12,9 @@
 | `no terminal for a password prompt` | Running from a script. | Use `--password-stdin`, `--no-password`, or `TUGDB_<NAME>_PASSWORD`. |
 | `write credential store …` | No keychain on this machine (common on headless Linux). | Set `TUGDB_<NAME>_PASSWORD` instead. |
 | `connection "x" already exists` | A connection with that name exists. | `tug connection remove x`, then add it again. |
-| `connection "x" is used by recorded migrations` | Migration history refers to it, so it can't be removed. | Keep it, or add the changed settings under a new name. |
+| `connection "x" is used by a migration last seen running` | Following that migration goes through this connection. | `tug status <id>` asks the server; once the migration has ended, remove it. If the server is gone: `--force`. |
+| `… reached through connection "x", which has been removed` | `status`, `logs` and `resume` need the connection the migration ran through. | Add it again under the same name. |
+| `connection "x" is used by recorded migrations` | TugDB up to v1.0.0-rc.2 couldn't remove a connection once a migration had used it. | Update TugDB. |
 | `plan` exits with code 2 | The plan found blockers. | Read the Blockers section; each one has a fix (→). |
 | `the destination database already has tables: pass --overwrite` | The destination isn't empty. | Check it's the right database, then add `--overwrite`. |
 | `… the destination user may not create objects for them: pass --definers reown` | Views, triggers or routines have other owners, and your destination user is an ordinary one. | `--definers reown`. |

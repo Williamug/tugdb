@@ -25,7 +25,7 @@ story "Resetting the lab to that starting point…"
 c src-cpanel mariadb -uroot -proot-pass -e "REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.10'; REVOKE SELECT ON mysql.proc FROM 'acct_user'@'172.30.0.20';" 2>/dev/null
 c dst-mariadb mariadb -uroot -proot-pass -e "DROP DATABASE IF EXISTS acct_shop" 2>/dev/null
 $LAB seed 1 >/dev/null 2>&1
-for n in cpanel cpanel-direct vps-mariadb; do tug connection remove "$n" >/dev/null 2>&1; done
+for n in cpanel cpanel-direct vps-mariadb; do tug connection remove "$n" --force >/dev/null 2>&1; done
 pause
 
 title "1. Connect straight from your laptop"
