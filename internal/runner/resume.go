@@ -60,16 +60,6 @@ func (r *Runner) reusableDump() (*DumpComplete, bool) {
 	return &d, true
 }
 
-// restoreBegan reports whether the previous attempt started writing to the
-// destination.
-func restoreBegan(prev *State) bool {
-	if prev == nil {
-		return false
-	}
-	st := prev.Stage("restore")
-	return st != nil && st.Status != "pending" && st.Status != "skipped"
-}
-
 // Reload decides what a resumed restore must load again.
 type Reload struct {
 	Kept     []string // tables identical to the source: rows, columns, indexes, foreign keys

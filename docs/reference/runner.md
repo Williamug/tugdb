@@ -65,13 +65,15 @@ A migration reads the whole source, which can slow a busy production site down (
 
 **A pause of MyDumper lasts a minute at most;** then it works for at least 10 seconds. Its open transaction holds metadata locks, so an `ALTER TABLE` on the source would wait for it, with every query on that table queued behind.
 
-**If the runner is killed, MyDumper and MyLoader are killed with it** (`PR_SET_PDEATHSIG`), frozen or not, which releases its locks.
+**If the runner is killed, MyDumper is killed with it** (`PR_SET_PDEATHSIG`), frozen or not, which releases its locks.
 
 **Not used: MyDumper's `--throttle`.** It only lengthens the sleep between its queries, by microseconds, and a dump streams each table through few long queries: under three times the limit, extraction took 0.7 s instead of 0.5 s, and its log never mentioned it.
 
 **Pausing has a cost.** A consistent snapshot stays open while paused, so on a busy InnoDB source the undo history grows until the copy finishes. On a source that stays busier than the limit, the copy works about 10 seconds in every 70, and verification stays paused; `tug status` says so, and a higher `--max-load` lets it go on.
 
 ## Resuming
+
+An attempt that fails early, for example because the network is still down, changes nothing for the next one: `state.json` carries over that a restore had begun (`restore_started`) and how large the staged dump is.
 
 `tug resume <id>` uploads the passwords again and starts the runner with `--resume` in the same run folder. `state.json` then counts the attempt (`attempt`) and keeps why the previous one stopped (`previous_error`). Every stage runs again, but:
 
@@ -84,7 +86,7 @@ A migration reads the whole source, which can slow a busy production site down (
 
 Why a whole table and not the chunk: MyLoader's own `--resume` replays whole files from a list, and a file that was half loaded would be loaded twice. A table is the smallest unit TugDB can prove complete with a checksum. MyLoader adds a table's secondary indexes after its rows and foreign keys last, so a table with every row can still be incomplete: that's why indexes and foreign keys are part of the comparison.
 
-A runner before v1.0.0-rc.3 could leave MyDumper or MyLoader running on its own when it was killed. `tug resume` lists processes named `mydumper*` / `myloader*` (MyLoader renames itself `myloader_loader`) whose arguments name the run folder, and refuses while any are alive; `tug clean` leaves such a migration alone.
+When only the runner is killed, MyLoader carries on alone until it has loaded the dump. (MyDumper is killed with the runner; before v1.0.0-rc.3 it wasn't.) `tug resume` lists processes named `mydumper*` / `myloader*` (MyLoader renames itself `myloader_loader`) whose arguments name the run folder, and refuses while any are alive; `tug clean` leaves such a migration alone.
 
 ## Stages and success rules
 

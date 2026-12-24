@@ -140,6 +140,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.state = State{ID: r.job.ID, Status: StatusRunning, PID: os.Getpid(), Host: host, StartedAt: time.Now().UTC(), Attempt: attempt}
 	if r.prev != nil {
 		r.state.PreviousError = r.prev.Error
+		r.state.RestoreStarted = r.prev.RestoreBegan()
+		r.state.StagingBytes = dirSize(filepath.Join(r.Dir, DumpDir))
 	}
 	for _, s := range Stages {
 		r.state.Stages = append(r.state.Stages, StageState{Name: s, Status: "pending"})
@@ -429,9 +431,13 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	if restoreBegan(r.prev) {
+	if r.prev != nil && r.prev.RestoreBegan() {
 		return r.resumeRestore(ctx, notes)
 	}
+	r.mu.Lock()
+	r.state.RestoreStarted = true
+	r.mu.Unlock()
+	r.save()
 	if err := r.runMyLoader(ctx, MyLoaderArgs(&r.job, defaultsFD, filepath.Join(r.Dir, DumpDir), adjusted)); err != nil {
 		return "", err
 	}

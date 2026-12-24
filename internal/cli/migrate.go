@@ -384,7 +384,7 @@ func renderResult(w io.Writer, st *runner.State) {
 	case runner.StatusFailed:
 		fmt.Fprintf(w, "\nMigration %s FAILED: %s\n", st.ID, st.Error)
 		fmt.Fprintln(w, "The source was not changed.")
-		if r := st.Stage("restore"); r != nil && r.Status != "pending" && r.Status != "skipped" {
+		if st.RestoreBegan() {
 			fmt.Fprintln(w, "The destination may hold a partial copy.")
 		}
 		if st.StagingBytes > 0 && st.Stage("cleanup").Status != "done" {

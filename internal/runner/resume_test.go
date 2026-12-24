@@ -1,6 +1,9 @@
 package runner
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,12 +14,33 @@ func TestRestoreBegan(t *testing.T) {
 	st := func(restore string) *State {
 		return &State{Stages: []StageState{{Name: "extract", Status: "done"}, {Name: "restore", Status: restore}}}
 	}
-	if restoreBegan(nil) {
-		t.Error("no previous attempt")
-	}
 	for status, want := range map[string]bool{"pending": false, "skipped": false, "running": true, "failed": true, "done": true} {
-		if got := restoreBegan(st(status)); got != want {
+		if got := st(status).RestoreBegan(); got != want {
 			t.Errorf("restore %s: began = %v, want %v", status, got, want)
+		}
+	}
+}
+
+// A resume that fails before the restore (network still down) must not make
+// the next one forget that the destination is half loaded and a dump is staged.
+func TestFailedResumeKeepsWhatHappened(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, DumpDir), 0o700)
+	os.WriteFile(filepath.Join(dir, DumpDir, "a.sql.zst"), []byte("12345"), 0o600)
+	WriteJSON(filepath.Join(dir, JobFile), Job{ID: "mig-1"})
+	WriteJSON(filepath.Join(dir, StateFile), State{ID: "mig-1", Status: StatusFailed, Stages: []StageState{{Name: "restore", Status: "running"}}})
+	for attempt := 2; attempt <= 4; attempt++ {
+		// Without a secrets file, the attempt fails before its first stage.
+		r := &Runner{Dir: dir, Resume: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		if err := r.Run(context.Background()); err == nil {
+			t.Fatal("ran without secrets")
+		}
+		var st State
+		if err := ReadJSON(filepath.Join(dir, StateFile), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Attempt != attempt || !st.RestoreBegan() || st.StagingBytes != 5 {
+			t.Errorf("attempt %d: restore began %v, %d bytes staged", st.Attempt, st.RestoreBegan(), st.StagingBytes)
 		}
 	}
 }
