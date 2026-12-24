@@ -396,7 +396,7 @@ func checkCDCReadiness(in Input, a *Assessment) {
 	case !in.Source.HasPrivilege("REPLICATION SLAVE") && !in.Source.HasPrivilege("REPLICATION CLIENT"):
 		a.add(Info, "cdc.privileges", "Binary logs are on, but the user lacks REPLICATION privileges needed for live migration.", "")
 	default:
-		a.add(Info, "cdc.ready", "Source looks capable of live migration (available in a later release).", "")
+		a.add(Info, "cdc.ready", "The source is set up for live migration, but TugDB does not offer it. Plan an offline cutover.", "")
 	}
 }
 
@@ -594,7 +594,7 @@ func chooseStrategy(in Input, a *Assessment) {
 
 	a.Workers = suggestWorkers(in)
 	if in.Source.Binlog.Enabled {
-		a.Reasons = append(a.Reasons, "Offline cutover recommended for the MVP; live sync arrives with CDC support.")
+		a.Reasons = append(a.Reasons, "TugDB copies offline: for the real move, stop the application's writes first. It does not keep the copy in sync afterwards.")
 	}
 }
 
