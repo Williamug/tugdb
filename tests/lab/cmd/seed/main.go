@@ -217,9 +217,11 @@ func (s *seeder) fill(scale, bigBlobs int) {
 		}
 	}
 	flush("attachments", "id,filename,data")
+	// Above the small ones' ids, which pass a million from scale 5000 on.
+	bigID := max(1_000_000, 200*scale+1)
 	for i := 0; i < bigBlobs; i++ {
 		b := bytes.Repeat([]byte{byte(i), 0x00, 0xFF, 0x27, 0x5C}, 6*1024*1024/5)
-		s.exec("INSERT INTO attachments (id,filename,data) VALUES (%d,'big-%d.bin',X'%X')", 1_000_000+i, i, b)
+		s.exec("INSERT INTO attachments (id,filename,data) VALUES (%d,'big-%d.bin',X'%X')", bigID+i, i, b)
 	}
 
 	for i, t := range []string{"Café crème", "Über straße", "Smörgåsbord", "naïve façade", "Ærø"} {
