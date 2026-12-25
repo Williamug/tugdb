@@ -98,6 +98,8 @@ Each route below has been migrated end to end in the lab, and both TugDB and an 
 | MariaDB 10.6 (cPanel-style user, no RELOAD) | MariaDB 11.4, MySQL 8.4 |
 | MySQL 8.0 | MySQL 8.4, MariaDB 11.4, MariaDB 10.6 |
 
+**On 63 million rows (about 10 GB),** a lab migration took 11 min 24 s including a checksum of every row, and others survived killed processes and network failures. [The test report](docs/reports/10gb-lab-test.md) has the times, the two bugs it found, and what it doesn't prove.
+
 ## Quick start
 
 Requirements:
