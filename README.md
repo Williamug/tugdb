@@ -1,4 +1,9 @@
-# TugDB
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo.svg" alt="TugDB" width="306">
+  </picture>
+</h1>
 
 [![CI](https://github.com/Williamug/tugdb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Williamug/tugdb/actions/workflows/ci.yml)
 
