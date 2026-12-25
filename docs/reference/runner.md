@@ -71,6 +71,18 @@ A migration reads the whole source, which can slow a busy production site down (
 
 **Pausing has a cost.** A consistent snapshot stays open while paused, so on a busy InnoDB source the undo history grows until the copy finishes. On a source that stays busier than the limit, the copy works about 10 seconds in every 70, and verification stays paused; `tug status` says so, and a higher `--max-load` lets it go on.
 
+## When the network dies
+
+MyDumper and MyLoader rely on the system's TCP keepalive to notice that the other end is gone, which takes two hours by default on Linux. Lab: with the source taken off the network, a copy hung for 16 minutes without an error, and didn't recover when the network returned. So the runner looks for signs of life every 15 seconds:
+
+| Sign | Meaning |
+|---|---|
+| The dump grows (extract) | The tool works |
+| The database shows a query running from the runner's host | The tool works, or waits for a lock or a slow query |
+| MyDumper is frozen by the throttle | The runner itself holds it back |
+
+After 3 minutes without any of them, the runner stops the tool, and the stage fails saying whether the database stopped answering or the tool lost its connections. `tug resume` continues from there. An outage shorter than that is left to TCP: in the lab, a copy carried on by itself after 60 seconds without a network. The runner's own queries, such as verification's checksums, notice a dead connection by themselves (lab: 2 min 20 s).
+
 ## Resuming
 
 An attempt that fails early, for example because the network is still down, changes nothing for the next one: `state.json` carries over that a restore had begun (`restore_started`) and how large the staged dump is.

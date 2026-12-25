@@ -284,10 +284,14 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 			return "", err
 		}
 		stop := r.watchSize(dump)
+		var stall *stallWatch
 		code, err := r.tool(ctx, "mydumper", MyDumperArgs(&r.job, defaultsFD, dump), r.sourceConf, logPath,
 			func(p *os.Process) func() {
+				stall = r.watchStall("source", r.job.Source, r.secrets.SourcePassword, p)
+				stall.size, stall.paused = func() int64 { return dirSize(dump) }, th.Paused
+				unwatch := stall.start(ctx)
 				if th == nil {
-					return func() {}
+					return unwatch
 				}
 				// Freeze MyDumper while the source is busy.
 				th.OnPause = func() {
@@ -298,7 +302,8 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 				th.OnResume = func() { thaw(p) }
 				th.MayPause = r.mayFreeze(logPath)
 				th.MaxPause, th.MinWork = MaxFreeze, MinThaw
-				return th.Start(ctx)
+				unthrottle := th.Start(ctx)
+				return func() { unwatch(); unthrottle() }
 			})
 		stop()
 		if th != nil {
@@ -306,6 +311,9 @@ func (r *Runner) extractWith(ctx context.Context, th *throttle.Throttle) (string
 			th.MaxPause, th.MinWork = 0, 0
 		}
 		if err != nil {
+			return "", err
+		}
+		if err := stall.err("mydumper", "source"); err != nil {
 			return "", err
 		}
 		if err := CheckToolOutput(code, logPath); err != nil {
@@ -447,8 +455,15 @@ func (r *Runner) restore(ctx context.Context) (string, error) {
 // runMyLoader runs MyLoader and explains a failure.
 func (r *Runner) runMyLoader(ctx context.Context, args []string) error {
 	logPath := filepath.Join(r.Dir, "restore.log")
-	code, err := r.tool(ctx, "myloader", args, r.destinationConf, logPath, nil)
+	var stall *stallWatch
+	code, err := r.tool(ctx, "myloader", args, r.destinationConf, logPath, func(p *os.Process) func() {
+		stall = r.watchStall("destination", r.job.Destination, r.secrets.DestinationPassword, p)
+		return stall.start(ctx)
+	})
 	if err != nil {
+		return err
+	}
+	if err := stall.err("myloader", "destination"); err != nil {
 		return err
 	}
 	// MyLoader must exit 0: unlike MyDumper it has no known harmless non-zero exit.
@@ -634,6 +649,18 @@ func (r *Runner) tool(ctx context.Context, name string, args []string, conf, log
 		return 0, fmt.Errorf("start %s: %w", name, err)
 	}
 	return 0, nil
+}
+
+// watchStall prepares the watch over a tool that works on one database.
+func (r *Runner) watchStall(side string, e Endpoint, password string, p *os.Process) *stallWatch {
+	return &stallWatch{
+		after: StallAfter, poll: stallPoll,
+		probe: func(ctx context.Context) (serverSign, error) { return probeServer(ctx, side, e, password) },
+		kill: func() {
+			r.Log.Error("no sign of life: stopping the tool", "side", side)
+			p.Kill()
+		},
+	}
 }
 
 // watchSize records the staged dump size while extraction runs.

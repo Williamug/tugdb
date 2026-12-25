@@ -13,6 +13,13 @@ Found by testing the concerns of a full code review in the lab.
 - **`tug migrate` could say FAILED for a migration that completed,** when the runner finished between reading its state and checking its process (15 of 40 runs over SSH round trips of 40 to 300 ms). The state is now read again first, and a lost connection is reported as that.
 - **`state.json` writes are now serialized;** the size watcher, the throttle and the stages could collide.
 
+### A dead network no longer hangs a migration
+
+Found by the 10 GB test. When the network died without a signal while MyDumper was copying, the copy hung: 16 minutes later the migration still said `running`, and it didn't recover when the network came back. MyDumper and MyLoader rely on the system to notice a dead connection, which takes two hours by default.
+
+- **The runner now watches both tools.** After 3 minutes without a sign of life, it stops the tool and the migration fails with the reason, ready for `tug resume`. A slow query, a wait for a lock, a throttle pause and a short outage don't count.
+- **A pause can't outlast its connection.** Each measurement of the source's load now has 10 seconds; one stuck on a dead connection could have kept MyDumper frozen.
+
 ### A failed resume no longer breaks the next one
 
 Found by the 10 GB test. A migration was interrupted during its restore, and a resume then failed early because the network was still down. The next resume no longer knew that the destination was half loaded: it loaded the whole dump again and stopped with `Table '…' already exists`. That a restore has begun is now carried over from attempt to attempt, and so is the size of the staged dump, which the failure message had stopped mentioning.
